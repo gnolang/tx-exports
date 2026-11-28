@@ -1,0 +1,86 @@
+package haggle
+
+import (
+	"chain"
+	"strings"
+	"testing"
+)
+
+var (
+	seller = address("g1u7y667z64x2h7vc6fmpcprgey4ck233jaww9zq")
+	buyer  = address("g14ch5q26mhx3jk5cxl88t278nper264ces4m8nt")
+)
+
+func reset() { listings = nil }
+
+func TestDeal(cur realm, t *testing.T) {
+	reset()
+	testing.SetRealm(testing.NewUserRealm(seller))
+	id := ListItem(cross(cur), "Old guitar", 700, 1000, 50)
+	if id != 1 {
+		t.Fatalf("want id 1, got %d", id)
+	}
+
+	testing.SetRealm(testing.NewUserRealm(buyer))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 900)))
+	testing.IssueCoins(chain.PackageAddress("gno.land/r/g1l2t7u8yewq2vjctsn6xmud7vptgklh808zcl4l/haggle/v2"), chain.NewCoins(chain.NewCoin("ugnot", 900)))
+	res := Haggle(cross(cur), 1, 500, 100)
+	if !strings.HasPrefix(res, "deal at ") {
+		t.Fatalf("expected a deal, got %q", res)
+	}
+	l := listings[0]
+	tk := l.Talks[0]
+	// round 4: ask 850, bid 800 ; round 5: ask 800, bid 900 -> deal at 850
+	if tk.Price != 850 || l.Status != Sold {
+		t.Fatalf("want price 850 sold, got %d %s\n%v", tk.Price, l.Status, tk.Rounds)
+	}
+	if tk.Price < l.Floor || tk.Price > tk.Ceiling {
+		t.Fatalf("price outside limits")
+	}
+	if !VerifyLog(1, 1) {
+		t.Fatalf("log hash should verify")
+	}
+	if !strings.Contains(Render("1"), "deal at **850 ugnot**") {
+		t.Fatalf("render missing deal:\n%s", Render("1"))
+	}
+}
+
+func TestNoDeal(cur realm, t *testing.T) {
+	reset()
+	testing.SetRealm(testing.NewUserRealm(seller))
+	ListItem(cross(cur), "Rare card", 2000, 3000, 100)
+
+	testing.SetRealm(testing.NewUserRealm(buyer))
+	testing.SetOriginSend(chain.NewCoins(chain.NewCoin("ugnot", 1500)))
+	testing.IssueCoins(chain.PackageAddress("gno.land/r/g1l2t7u8yewq2vjctsn6xmud7vptgklh808zcl4l/haggle/v2"), chain.NewCoins(chain.NewCoin("ugnot", 1500)))
+	res := Haggle(cross(cur), 1, 1000, 100)
+	if !strings.HasPrefix(res, "no deal") {
+		t.Fatalf("expected no deal, got %q", res)
+	}
+	if !strings.Contains(Render("1"), "buyer refunded 1500 ugnot") {
+		t.Fatalf("render missing refund:\n%s", Render("1"))
+	}
+	if listings[0].Status != Open {
+		t.Fatalf("listing should stay open")
+	}
+}
+
+func TestRenderEmpty(t *testing.T) {
+	reset()
+	if !strings.Contains(Render(""), "No listings yet") {
+		t.Fatalf("bad empty render")
+	}
+}
+
+func TestCancel(cur realm, t *testing.T) {
+	reset()
+	testing.SetRealm(testing.NewUserRealm(seller))
+	ListItem(cross(cur), "Old lamp", 100, 200, 10)
+	Cancel(cross(cur), 1)
+	if listings[0].Status != Cancelled {
+		t.Fatalf("listing should be cancelled")
+	}
+	if !strings.Contains(Render(""), "cancelled") {
+		t.Fatalf("home should show cancelled:\n%s", Render(""))
+	}
+}
