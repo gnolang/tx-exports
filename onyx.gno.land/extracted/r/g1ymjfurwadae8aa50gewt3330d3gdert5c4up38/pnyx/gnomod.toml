@@ -1,0 +1,5 @@
+# DEV-KEY DEPLOY staging copy (2026-11-28): module path uses the dev
+# key address (g1ymjfurwadae8aa50gewt3330d3gdert5c4up38) as deployer.
+# The dev key is also the default archiver inside pnyx.gno.
+module = "gno.land/r/g1ymjfurwadae8aa50gewt3330d3gdert5c4up38/pnyx"
+gno = "0.9"
