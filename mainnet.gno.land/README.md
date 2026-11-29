@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-349902
+350484
 ```
 
 ## addpkgs
@@ -651,26 +651,26 @@
 ## top realm calls
 ```
   33966 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
-  31464 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
+  31466 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14065 "gno.land/r/gnoland/wugnot"
-   9644 "gno.land/r/akkadia/beta/abt"
-   6928 "gno.land/r/gnoswap/staker"
-   6201 "gno.land/r/gnoswap/position"
-   6122 "gno.land/r/gnoswap/launchpad"
-   5548 "gno.land/r/gnoswap/gov/staker"
-   5480 "gno.land/r/gnoswap/router"
+  14082 "gno.land/r/gnoland/wugnot"
+   9651 "gno.land/r/akkadia/beta/abt"
+   6930 "gno.land/r/gnoswap/staker"
+   6203 "gno.land/r/gnoswap/position"
+   6165 "gno.land/r/gnoswap/launchpad"
+   5574 "gno.land/r/gnoswap/gov/staker"
+   5490 "gno.land/r/gnoswap/router"
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
-   5241 "gno.land/r/gnoswap/gns"
-   4301 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
+   5253 "gno.land/r/gnoswap/gns"
+   4326 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    2868 "gno.land/r/akkadia/beta/lotto"
-   1492 "gno.land/r/gnoswap/gnft"
-   1232 "gno.land/r/gnoswap/order/dca"
-   1219 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
+   1493 "gno.land/r/gnoswap/gnft"
+   1248 "gno.land/r/gnoswap/order/dca"
+   1220 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
-    720 "gno.land/r/gnoswap/emission"
+    725 "gno.land/r/gnoswap/emission"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
     327 "gno.land/r/akkadia/beta/user"
