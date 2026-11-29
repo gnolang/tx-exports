@@ -1,0 +1,3 @@
+# Deployed under the deploy key's own address namespace (tavernbrawl-deploy).
+module = "gno.land/r/g1q7twmslulfkgt8lx5g8qcumkjucc2znxz8vuj9/tavernbrawl"
+gno = "0.9"
