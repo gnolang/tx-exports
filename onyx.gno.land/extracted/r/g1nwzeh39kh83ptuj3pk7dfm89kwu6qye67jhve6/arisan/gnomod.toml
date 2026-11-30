@@ -1,0 +1,8 @@
+# gno.mod for the arisan realm v2 — hardened variant (M2).
+# Deployed under the M2 deployer's personal-address namespace because
+# onyx-1 enforces r/sys/names (see ../M1-LOG.md). Deployer (fresh M2
+# throwaway key): g1nwzeh39kh83ptuj3pk7dfm89kwu6qye67jhve6.
+# The realm code is identical in behaviour to the canonical tree; only
+# the module path differs.
+module = "gno.land/r/g1nwzeh39kh83ptuj3pk7dfm89kwu6qye67jhve6/arisan"
+gno = "0.9"
