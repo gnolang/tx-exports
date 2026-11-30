@@ -1,0 +1,7 @@
+# gno.mod for the arisan realm — PA (personal-address) namespace variant.
+# Deployed 30 Nov 2026 (M1) because onyx-1 enforces r/sys/names: the
+# gno.land/r/moist/arisan path requires owning the registered name "moist",
+# which is not self-serve registrable on onyx (see ../M1-LOG.md). The realm
+# code is byte-identical to ../arisan/; only the module path differs.
+module = "gno.land/r/g1kgw4kzdclc2y76yqc4hs4xmxw7cx655l9ec072/arisan"
+gno = "0.9"
