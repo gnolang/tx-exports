@@ -1,0 +1,311 @@
+package crafting
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"gno.land/p/g14ywrkae4z3uacryu0w5acwltv3u5uecdejp9g0/types"
+	"gno.land/r/g14ywrkae4z3uacryu0w5acwltv3u5uecdejp9g0/artifacts"
+	"gno.land/r/g14ywrkae4z3uacryu0w5acwltv3u5uecdejp9g0/players"
+)
+
+// createChar registers a character for addr. The caller must have run
+// testing.SetOriginCaller(addr) in the test body first.
+func createChar(cur realm, addr address, name string) {
+	players.CreateCharacter(cross(cur), name)
+}
+
+// grantMaterial grants amt of matID to addr as if the call came from the
+// world realm (Harvest). The caller must have run
+// testing.SetRealm(testing.NewCodeRealm(types.RealmWorld)) in the test
+// body first, and must restore a user caller with testing.SetOriginCaller
+// before any user call afterwards. This simulates ONLY the provisioning
+// step; the Craft under test still runs the real cross-realm
+// ConsumeMaterials + MintArtifact path.
+func grantMaterial(cur realm, to address, matID string, amt int64) {
+	players.AddMaterial(cross(cur), to, matID, amt)
+}
+
+func TestCraftHistoryFormat(cur realm, t *testing.T) {
+	ember, ok := GetRecipe("ember-blade")
+	if !ok {
+		t.Fatalf("expected ember-blade recipe to exist")
+	}
+	got := BuildCraftHistory("Alice", ember)
+	want := "Forged by Alice from 3x iron_ore at Ashen Ruins"
+	if got != want {
+		t.Errorf("expected history %q, got %q", want, got)
+	}
+	ring, ok := GetRecipe("spirit-ring")
+	if !ok {
+		t.Fatalf("expected spirit-ring recipe to exist")
+	}
+	got = BuildCraftHistory("Alice", ring)
+	want = "Forged by Alice from 2x spirit_herb + 1x spirit_stone at Azure River Valley"
+	if got != want {
+		t.Errorf("expected history %q, got %q", want, got)
+	}
+	plate, ok := GetRecipe("mountain-plate")
+	if !ok {
+		t.Fatalf("expected mountain-plate recipe to exist")
+	}
+	got = BuildCraftHistory("Bob", plate)
+	want = "Forged by Bob from 2x iron_ore + 1x beast_core at Spirit Beast Forest"
+	if got != want {
+		t.Errorf("expected history %q, got %q", want, got)
+	}
+	if _, ok := GetRecipe("no-such-recipe"); ok {
+		t.Errorf("expected unknown recipe lookup to report missing")
+	}
+	if len(ListRecipes()) != 3 {
+		t.Errorf("expected 3 recipes, got %d", len(ListRecipes()))
+	}
+}
+
+func TestCraftWithoutCharacterAborts(cur realm, t *testing.T) {
+	ghost := address("g1ghost0000000000000000000000000000000000")
+	testing.SetOriginCaller(ghost)
+	aborted := revive(func() {
+		Craft(cross(cur), "ember-blade")
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "no character") {
+		t.Errorf("expected no-character rejection, got %#v", aborted)
+	}
+}
+
+func TestCraftUnknownRecipeAborts(cur realm, t *testing.T) {
+	alice := address("g1alice00000000000000000000000000000000000")
+	testing.SetOriginCaller(alice)
+	createChar(cur, alice, "Alice")
+	aborted := revive(func() {
+		Craft(cross(cur), "no-such-recipe")
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "unknown recipe") {
+		t.Errorf("expected unknown-recipe rejection, got %#v", aborted)
+	}
+	if CraftCount(alice) != 0 {
+		t.Errorf("expected craft count 0 after rejected craft, got %d", CraftCount(alice))
+	}
+}
+
+func TestCraftMissingMaterialsAbortsAndConsumesNothing(cur realm, t *testing.T) {
+	bob := address("g1bob0000000000000000000000000000000000000")
+	testing.SetOriginCaller(bob)
+	createChar(cur, bob, "Bob")
+	// Starter materials: 2x spirit_herb, 1x iron_ore, nothing else.
+	beforeTotal := TotalCrafted()
+	cases := []struct {
+		recipe string
+		want   string
+	}{
+		{"ember-blade", "missing iron_ore x3"},
+		{"spirit-ring", "missing spirit_stone x1"},
+		{"mountain-plate", "missing iron_ore x2"},
+	}
+	for _, c := range cases {
+		aborted := revive(func() {
+			Craft(cross(cur), c.recipe)
+		})
+		msg, ok := aborted.(string)
+		if !ok || !strings.Contains(msg, c.want) {
+			t.Errorf("craft %q: expected %q rejection, got %#v", c.recipe, c.want, aborted)
+		}
+	}
+	// Nothing was consumed by any failed attempt.
+	if players.GetMaterial(bob, "spirit_herb") != 2 || players.GetMaterial(bob, "iron_ore") != 1 {
+		t.Errorf("expected starter materials untouched (herb 2, ore 1), got herb %d, ore %d",
+			players.GetMaterial(bob, "spirit_herb"), players.GetMaterial(bob, "iron_ore"))
+	}
+	if players.GetMaterial(bob, "spirit_stone") != 0 || players.GetMaterial(bob, "beast_core") != 0 {
+		t.Errorf("expected no spirit_stone/beast_core, got %d / %d",
+			players.GetMaterial(bob, "spirit_stone"), players.GetMaterial(bob, "beast_core"))
+	}
+	if CraftCount(bob) != 0 {
+		t.Errorf("expected craft count 0 after failed crafts, got %d", CraftCount(bob))
+	}
+	if TotalCrafted() != beforeTotal {
+		t.Errorf("expected total crafted unchanged (%d), got %d", beforeTotal, TotalCrafted())
+	}
+}
+
+func TestCraftSuccessEmberBlade(cur realm, t *testing.T) {
+	carol := address("g1carol00000000000000000000000000000000000")
+	testing.SetOriginCaller(carol)
+	createChar(cur, carol, "Carol")
+	// Top the starter 1x iron_ore up to the 3x the recipe needs.
+	testing.SetRealm(testing.NewCodeRealm(types.RealmWorld))
+	grantMaterial(cur, carol, "iron_ore", 2)
+	testing.SetOriginCaller(carol)
+
+	beforeTotal := TotalCrafted()
+	id := Craft(cross(cur), "ember-blade")
+	if CraftCount(carol) != 1 {
+		t.Errorf("expected craft count 1, got %d", CraftCount(carol))
+	}
+	if TotalCrafted() != beforeTotal+1 {
+		t.Errorf("expected total crafted to grow by 1, got %d (was %d)", TotalCrafted(), beforeTotal)
+	}
+	// Exact consumption: 3x iron_ore gone, 2x spirit_herb untouched.
+	if players.GetMaterial(carol, "iron_ore") != 0 {
+		t.Errorf("expected iron_ore 0 after craft, got %d", players.GetMaterial(carol, "iron_ore"))
+	}
+	if players.GetMaterial(carol, "spirit_herb") != 2 {
+		t.Errorf("expected spirit_herb still 2 after craft, got %d", players.GetMaterial(carol, "spirit_herb"))
+	}
+	// The minted artifact carries full, correct provenance.
+	a, ok := artifacts.GetArtifact(id)
+	if !ok {
+		t.Fatalf("expected artifact #%d to exist", id)
+	}
+	if a.Owner != carol || a.Name != "Ember Blade" || a.Category != "Weapon" || a.Rarity != 1 {
+		t.Errorf("unexpected artifact identity: %+v", a)
+	}
+	if a.Power != 25 || a.Defense != 0 || a.SpiritBonus != 0 {
+		t.Errorf("unexpected artifact stats: %+v", a)
+	}
+	if a.CraftedBy != carol {
+		t.Errorf("expected CraftedBy == carol, got %q", a.CraftedBy.String())
+	}
+	if a.OriginRealm != types.RealmCrafting {
+		t.Errorf("expected OriginRealm == crafting realm %q, got %q", types.RealmCrafting, a.OriginRealm)
+	}
+	if a.MaterialOrigin != "Ashen Ruins" {
+		t.Errorf("expected MaterialOrigin %q, got %q", "Ashen Ruins", a.MaterialOrigin)
+	}
+	wantHistory := "Forged by Carol from 3x iron_ore at Ashen Ruins"
+	if a.CraftHistory != wantHistory {
+		t.Errorf("expected history %q, got %q", wantHistory, a.CraftHistory)
+	}
+	if a.Equipped {
+		t.Errorf("expected new artifact to start unequipped")
+	}
+	if !artifacts.PlayerHasCrafted(carol) {
+		t.Errorf("expected PlayerHasCrafted(carol) to be true after crafting")
+	}
+}
+
+func TestCraftSuccessSpiritRing(cur realm, t *testing.T) {
+	dave := address("g1dave000000000000000000000000000000000000")
+	testing.SetOriginCaller(dave)
+	createChar(cur, dave, "Dave")
+	// Starter already holds 2x spirit_herb; grant the 1x spirit_stone.
+	testing.SetRealm(testing.NewCodeRealm(types.RealmWorld))
+	grantMaterial(cur, dave, "spirit_stone", 1)
+	testing.SetOriginCaller(dave)
+
+	id := Craft(cross(cur), "spirit-ring")
+	if players.GetMaterial(dave, "spirit_herb") != 0 || players.GetMaterial(dave, "spirit_stone") != 0 {
+		t.Errorf("expected herbs and stones consumed to 0, got herb %d, stone %d",
+			players.GetMaterial(dave, "spirit_herb"), players.GetMaterial(dave, "spirit_stone"))
+	}
+	if players.GetMaterial(dave, "iron_ore") != 1 {
+		t.Errorf("expected untouched iron_ore still 1, got %d", players.GetMaterial(dave, "iron_ore"))
+	}
+	a, ok := artifacts.GetArtifact(id)
+	if !ok {
+		t.Fatalf("expected artifact #%d to exist", id)
+	}
+	if a.Name != "Ring of Flowing Qi" || a.Category != "Ring" || a.Rarity != 2 || a.SpiritBonus != 30 {
+		t.Errorf("unexpected ring artifact: %+v", a)
+	}
+	if a.CraftedBy != dave || a.OriginRealm != types.RealmCrafting {
+		t.Errorf("unexpected ring provenance: %+v", a)
+	}
+	if !strings.Contains(a.CraftHistory, "2x spirit_herb + 1x spirit_stone") || !strings.Contains(a.CraftHistory, "Azure River Valley") {
+		t.Errorf("expected history to name mats and material origin, got %q", a.CraftHistory)
+	}
+	if !strings.Contains(a.CraftHistory, "Forged by Dave") {
+		t.Errorf("expected history to name the crafter, got %q", a.CraftHistory)
+	}
+}
+
+func TestDuplicateCraftOnlyWhileMaterialsLast(cur realm, t *testing.T) {
+	erin := address("g1erin000000000000000000000000000000000000")
+	testing.SetOriginCaller(erin)
+	createChar(cur, erin, "Erin")
+	// Starter 1x + granted 5x = 6x iron_ore: exactly two ember-blades.
+	testing.SetRealm(testing.NewCodeRealm(types.RealmWorld))
+	grantMaterial(cur, erin, "iron_ore", 5)
+	testing.SetOriginCaller(erin)
+
+	beforeTotal := TotalCrafted()
+	id1 := Craft(cross(cur), "ember-blade")
+	id2 := Craft(cross(cur), "ember-blade")
+	if id1 == id2 {
+		t.Errorf("expected two distinct artifact IDs, got %d twice", id1)
+	}
+	if CraftCount(erin) != 2 || TotalCrafted() != beforeTotal+2 {
+		t.Errorf("expected 2 crafts (count %d, total %d vs %d)", CraftCount(erin), TotalCrafted(), beforeTotal)
+	}
+	if players.GetMaterial(erin, "iron_ore") != 0 {
+		t.Errorf("expected iron_ore depleted to 0 after two crafts, got %d", players.GetMaterial(erin, "iron_ore"))
+	}
+	// Third craft must abort: materials are gone.
+	aborted := revive(func() {
+		Craft(cross(cur), "ember-blade")
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "missing iron_ore x3") {
+		t.Errorf("expected depleted-materials rejection, got %#v", aborted)
+	}
+	if CraftCount(erin) != 2 || TotalCrafted() != beforeTotal+2 {
+		t.Errorf("expected counts unchanged after failed third craft (count %d, total %d)", CraftCount(erin), TotalCrafted())
+	}
+}
+
+func TestCraftByNonUserAborts(cur realm, t *testing.T) {
+	frank := address("g1frank00000000000000000000000000000000000")
+	testing.SetOriginCaller(frank)
+	createChar(cur, frank, "Frank")
+	// A realm (not a user) calling Craft must abort.
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	aborted := revive(func() {
+		Craft(cross(cur), "ember-blade")
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "direct user call required") {
+		t.Errorf("expected non-user Craft rejection, got %#v", aborted)
+	}
+}
+
+func TestCraftReadsAndRender(cur realm, t *testing.T) {
+	grace := address("g1grace00000000000000000000000000000000000")
+	testing.SetOriginCaller(grace)
+	createChar(cur, grace, "Grace")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmWorld))
+	grantMaterial(cur, grace, "iron_ore", 2)
+	testing.SetOriginCaller(grace)
+	id := Craft(cross(cur), "ember-blade")
+
+	home := Render("")
+	for _, want := range []string{"Crafting", "Ember Blade", "Ring of Flowing Qi", "Mountain Heart Plate", "3x iron_ore", "2x spirit_herb + 1x spirit_stone"} {
+		if !strings.Contains(home, want) {
+			t.Errorf("home render missing %q: %q", want, home)
+		}
+	}
+	if !strings.Contains(home, strconv.FormatInt(TotalCrafted(), 10)) {
+		t.Errorf("home render missing total crafted count: %q", home)
+	}
+	playerPage := Render("player/" + grace.String())
+	if !strings.Contains(playerPage, "Artifacts crafted: 1") {
+		t.Errorf("player render missing craft count: %q", playerPage)
+	}
+	if !strings.Contains(playerPage, "Ember Blade") || !strings.Contains(playerPage, "(crafted by you)") {
+		t.Errorf("player render missing crafted artifact: %q", playerPage)
+	}
+	a, _ := artifacts.GetArtifact(id)
+	if !strings.Contains(playerPage, "#"+strconv.FormatInt(a.ID, 10)) {
+		t.Errorf("player render missing artifact ID: %q", playerPage)
+	}
+	bad := Render("nonsense/path")
+	if !strings.Contains(bad, "Unknown path") {
+		t.Errorf("expected unknown-path page, got %q", bad)
+	}
+	emptyPlayer := Render("player/g1ghost0000000000000000000000000000000000")
+	if !strings.Contains(emptyPlayer, "Artifacts crafted: 0") {
+		t.Errorf("expected empty player page to show 0 crafts, got %q", emptyPlayer)
+	}
+}

@@ -1,0 +1,5 @@
+module = "gno.land/r/g1xhmzzmymz2s7sepsqwpa86qga502kzkgv80t6p/questboard2"
+gno = "0.9"
+require = [
+    "gno.land/p/g1xhmzzmymz2s7sepsqwpa86qga502kzkgv80t6p/quest2 v0.0.0",
+]

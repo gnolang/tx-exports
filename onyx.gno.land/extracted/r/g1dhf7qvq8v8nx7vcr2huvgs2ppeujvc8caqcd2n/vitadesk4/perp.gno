@@ -1,0 +1,235 @@
+package vitadesk4
+
+// Perpetual stock positions against the desk. Isolated margin, the desk is the
+// counterparty. Margin is tUSD locked in the desk reserve; profit is paid from
+// the reserve on close, loss is kept by the desk, both capped at the margin
+// (isolated). Mark price = the desk reference price (same feed as spot), so
+// there is no perp-vs-spot basis and no funding in this version.
+//
+// All money is micro-USD (6 dp); size is stock units (6 dp), like spot.
+
+import (
+	"time"
+
+	"gno.land/p/nt/ufmt/v0"
+)
+
+const (
+	perpFeeBps     = 10              // 0.10% of notional, each side (open + close)
+	maxLeverage    = 10              // 10x: notional <= margin * 10
+	maintBps       = 1000            // 10% maintenance: liquidatable when equity <= 10% of margin
+	minMargin      = 1_000000        // $1 minimum margin, blocks dust
+	perpMaxNotional = 1_000_000_000000 // $1,000,000 notional cap, keeps int64 safe
+	holdRateBpsYear = 1000           // 10%/yr borrow fee on notional while a position is open
+	secondsYear     = 31_536_000     // 365d, for prorating the borrow fee
+)
+
+type perp struct {
+	id      uint64
+	owner   address
+	ticker  string
+	isLong  bool
+	size    int64 // stock units (6 dp), > 0
+	entry   int64 // micro-USD per share at open
+	margin   int64 // tUSD micro locked for this position
+	openAt   int64 // price observedAt at open (unix seconds), for display
+	openTime int64 // block time at open (unix seconds), for the borrow fee
+}
+
+var (
+	perps      = map[uint64]*perp{}
+	nextPerpID uint64
+)
+
+func mustPerp(id uint64) *perp {
+	p, ok := perps[id]
+	if !ok {
+		panic("desk: unknown perp id")
+	}
+	return p
+}
+
+// perpPnL is size * (mark - entry) / 1e6 for a long, negated for a short.
+func perpPnL(p *perp, mark int64) int64 {
+	pnl := notionalMicroUSD(mark, p.size) - notionalMicroUSD(p.entry, p.size)
+	if !p.isLong {
+		pnl = -pnl
+	}
+	return pnl
+}
+
+// equity is the position's margin plus unrealized PnL.
+func perpEquity(p *perp, mark int64) int64 { return p.margin + perpPnL(p, mark) }
+
+// liquidatable: equity has fallen to the maintenance fraction of the margin.
+func liquidatable(p *perp, mark int64) bool {
+	return perpEquity(p, mark)*bpsDenom <= p.margin*maintBps
+}
+
+// liqPrice is the mark price at which the position becomes liquidatable.
+func liqPrice(p *perp) int64 {
+	// allowed loss before maintenance = margin * (1 - maintBps/1e4)
+	allowedLoss := p.margin * (bpsDenom - maintBps) / bpsDenom
+	drop := allowedLoss * microUSD / p.size // micro-USD per share
+	if p.isLong {
+		return p.entry - drop
+	}
+	return p.entry + drop
+}
+
+// OpenPerp opens a long or short on `ticker` of `size` stock units (6 dp),
+// backed by `margin` tUSD micro pulled from the caller (plus the open fee).
+// Leverage (notional / margin) is capped at 10x. Returns the position id.
+func OpenPerp(cur realm, ticker string, isLong bool, size int64, margin int64) uint64 {
+	_ = mustStock(ticker) // only real markets
+	if size < minTradeUnits {
+		panic("desk: size below minimum (0.001 share)")
+	}
+	if size > maxTradeUnits {
+		panic("desk: size above maximum (10,000 shares)")
+	}
+	price, observed := GetPrice(ticker)
+	notional := notionalMicroUSD(price, size)
+	if notional <= 0 || notional > perpMaxNotional {
+		panic("desk: notional out of range")
+	}
+	if margin < minMargin {
+		panic("desk: margin below minimum ($1)")
+	}
+	if notional > margin*maxLevOf(ticker) {
+		panic("desk: over this market's max leverage")
+	}
+	if sideOI(ticker, isLong)+notional > oiCap(ticker) {
+		panic("desk: open-interest cap reached for this side")
+	}
+	// skew-priced entry on the pre-trade open interest: a trade that deepens the
+	// imbalance fills worse, one that balances it fills better.
+	entry := skewEntry(price, skewImpactBps(ticker, isLong, notional), isLong)
+	fee := notional * perpFeeBps / bpsDenom
+	owner := cur.Previous().Address()
+	if err := usdLedger.Transfer(owner, deskAddr, margin+fee); err != nil {
+		panic(err.Error())
+	}
+	accrueFee(fee) // open fee -> liquidity pool yield
+	nextPerpID++
+	id := nextPerpID
+	perps[id] = &perp{
+		id: id, owner: owner, ticker: ticker, isLong: isLong,
+		size: size, entry: entry, margin: margin, openAt: observed,
+		openTime: time.Now().Unix(),
+	}
+	addOI(ticker, isLong, notional)
+	return id
+}
+
+// ClosePerp closes the caller's own position at the current mark and settles.
+func ClosePerp(cur realm, id uint64) {
+	p := mustPerp(id)
+	if p.owner != cur.Previous().Address() {
+		panic("desk: not your position")
+	}
+	mark, _ := GetPrice(p.ticker)
+	settlePerp(p, mark)
+}
+
+// Liquidate closes an underwater position. Permissionless: anyone (the desk's
+// keeper bot, or the UI) may call it once the position is at maintenance.
+func Liquidate(cur realm, id uint64) {
+	p := mustPerp(id)
+	mark, _ := GetPrice(p.ticker)
+	if !liquidatable(p, mark) {
+		panic("desk: not liquidatable")
+	}
+	settlePerp(p, mark)
+}
+
+// holdingFee is the borrow fee owed to the pool for keeping a position open:
+// holdRateBpsYear of the entry notional, prorated by seconds held. It prices the
+// pool's directional risk over time — the honest substitute for funding on an
+// oracle-mark desk (there is no perp-vs-spot basis to correct, but the pool is
+// still carrying the position). Overflow-safe: perYear <= 1e11, elapsed clamped.
+func holdingFee(p *perp, now int64) int64 {
+	el := now - p.openTime
+	if el <= 0 {
+		return 0
+	}
+	if el > 60_000_000 { // ~1.9y clamp keeps perYear*el well inside int64
+		el = 60_000_000
+	}
+	perYear := notionalMicroUSD(p.entry, p.size) * holdRateBpsYear / bpsDenom
+	return perYear * el / secondsYear
+}
+
+// settlePerp pays the owner margin + PnL - close fee - borrow fee (never less
+// than 0), then removes the position. On a loss the desk keeps the shortfall;
+// margin was already in the reserve from open.
+func settlePerp(p *perp, mark int64) {
+	pnl := perpPnL(p, mark)
+	fee := notionalMicroUSD(mark, p.size) * perpFeeBps / bpsDenom
+	hold := holdingFee(p, time.Now().Unix())
+	payout := p.margin + pnl - fee - hold
+	if payout < 0 {
+		payout = 0
+	}
+	if payout > 0 {
+		if err := usdLedger.Transfer(deskAddr, p.owner, payout); err != nil {
+			panic(err.Error())
+		}
+	}
+	accrueFee(fee + hold) // close fee + borrow fee -> liquidity pool yield
+	subOI(p.ticker, p.isLong, notionalMicroUSD(p.entry, p.size))
+	delete(perps, p.id)
+}
+
+// --- reads for the UI ---
+
+// PerpsOf returns the caller's open positions, one per line, fields comma-
+// separated: id,ticker,L|S,size,entry,margin,mark,pnl,liq. Money and size are
+// integers at 6 dp; mark/pnl/liq are computed live. Empty string if none.
+func PerpsOf(owner address) string {
+	out := ""
+	for id := uint64(1); id <= nextPerpID; id++ {
+		p, ok := perps[id]
+		if !ok || p.owner != owner {
+			continue
+		}
+		mark, _ := GetPrice(p.ticker)
+		side := "S"
+		if p.isLong {
+			side = "L"
+		}
+		if out != "" {
+			out += ";"
+		}
+		out += ufmt.Sprintf("%d,%s,%s,%d,%d,%d,%d,%d,%d",
+			p.id, p.ticker, side, p.size, p.entry, p.margin, mark, perpPnL(p, mark), liqPrice(p))
+	}
+	return out
+}
+
+// PerpByID returns one position in the same comma-separated shape as a PerpsOf
+// line, or "" if it is closed/unknown. Handy for a keeper checking one id.
+func PerpByID(id uint64) string {
+	p, ok := perps[id]
+	if !ok {
+		return ""
+	}
+	mark, _ := GetPrice(p.ticker)
+	side := "S"
+	if p.isLong {
+		side = "L"
+	}
+	return ufmt.Sprintf("%d,%s,%s,%d,%d,%d,%d,%d,%d",
+		p.id, p.ticker, side, p.size, p.entry, p.margin, mark, perpPnL(p, mark), liqPrice(p))
+}
+
+// OpenPerpCount is the number of currently open positions (keeper/metrics).
+func OpenPerpCount() int {
+	n := 0
+	for id := uint64(1); id <= nextPerpID; id++ {
+		if _, ok := perps[id]; ok {
+			n++
+		}
+	}
+	return n
+}
