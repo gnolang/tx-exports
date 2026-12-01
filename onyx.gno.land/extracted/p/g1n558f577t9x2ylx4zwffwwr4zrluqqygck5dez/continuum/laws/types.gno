@@ -1,0 +1,47 @@
+package laws
+
+import "errors"
+
+const (
+	PriceScale int64 = 1_000_000
+	BpsScale   int64 = 10_000
+)
+
+var (
+	ErrInvalidLawParams = errors.New("laws: invalid curve parameters")
+	ErrNonCanonicalLaw  = errors.New("laws: non-canonical law implementation rejected (Class-3 defense)")
+)
+
+// MarketContext carries pure value-only snapshot data into a Law evaluation.
+// SECURITY (gno-security.md Class 1a/1b): NEVER contains a `realm` capability token.
+type MarketContext struct {
+	BlockHeight int64 // Current runtime.ChainHeight()
+	LastPrice   int64 // Last uniform Walrasian clearing price (scaled by PriceScale)
+	VaultBase   int64 // Current escrowed base balance of the vault
+	VaultQuote  int64 // Current escrowed quote balance of the vault
+}
+
+// Law is a pure, deterministic, monotonically non-increasing pricing manifold.
+// Demand(price, ctx) returns signed base quantity (>0 buy base, <0 sell base, 0 neutral).
+type Law interface {
+	Kind() string
+	Demand(price int64, ctx MarketContext) int64
+	Describe() string
+}
+
+// IsCanonical enforces a nominal concrete-type allowlist (gno-security.md Class-3).
+// Unlike unexported marker methods (which are bypassable via struct embedding in Gno),
+// a concrete type switch rejects any foreign or embedded wrapper type.
+func IsCanonical(l Law) bool {
+	if l == nil {
+		return false
+	}
+	switch v := l.(type) {
+	case *AvellanedaStoikov, *ConcentratedBand, *DutchTWAMM, *PiecewiseLadder:
+		return true
+	case *CompositeLaw:
+		return v != nil && IsCanonical(v.A) && IsCanonical(v.B)
+	default:
+		return false
+	}
+}
