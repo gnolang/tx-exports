@@ -1,0 +1,5 @@
+module = "gno.land/r/g10vml6stzfd36aggmqwaz7w5sy3j998f8kmtdje/tavern"
+gno = "0.9"
+# Development: private lets us re-upload this realm over itself. The version
+# for the hackathon submission is deployed immutable at .../tavern/v1.
+private = true
