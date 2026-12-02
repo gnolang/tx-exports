@@ -1,0 +1,362 @@
+package players
+
+import (
+	"strings"
+	"testing"
+
+	"gno.land/p/g14ywrkae4z3uacryu0w5acwltv3u5uecdejp9g0/types"
+)
+
+func TestCreateCharacter(cur realm, t *testing.T) {
+	alice := address("g1alice00000000000000000000000000000000000")
+	before := TotalPlayers()
+	testing.SetOriginCaller(alice)
+	testing.SetHeight(1000)
+	CreateCharacter(cross(cur), "Alice")
+
+	p := GetPlayer(alice)
+	if p.Name != "Alice" {
+		t.Errorf("expected name Alice, got %q", p.Name)
+	}
+	if p.Stage != 0 {
+		t.Errorf("expected stage Mortal (0), got %d", p.Stage)
+	}
+	if p.XP != 0 || p.HP != 100 || p.MaxHP != 100 || p.Spirit != 50 || p.MaxSpirit != 50 {
+		t.Errorf("unexpected starting stats: %+v", p)
+	}
+	if p.Reputation != 0 || p.SectID != 0 {
+		t.Errorf("expected reputation 0 and no sect, got %+v", p)
+	}
+	if p.CreatedHeight != 1000 {
+		t.Errorf("expected created height 1000, got %d", p.CreatedHeight)
+	}
+	if GetMaterial(alice, "spirit_herb") != 2 {
+		t.Errorf("expected 2 starter spirit herbs, got %d", GetMaterial(alice, "spirit_herb"))
+	}
+	if GetMaterial(alice, "iron_ore") != 1 {
+		t.Errorf("expected 1 starter iron ore, got %d", GetMaterial(alice, "iron_ore"))
+	}
+	if TotalPlayers() != before+1 {
+		t.Errorf("expected total players to grow by 1, got %d (was %d)", TotalPlayers(), before)
+	}
+	if !HasPlayer(alice) {
+		t.Errorf("expected HasPlayer(alice) to be true")
+	}
+}
+
+func TestDuplicateCharacterRejected(cur realm, t *testing.T) {
+	bob := address("g1bob0000000000000000000000000000000000000")
+	testing.SetOriginCaller(bob)
+	CreateCharacter(cross(cur), "Bob")
+	before := TotalPlayers()
+	aborted := revive(func() {
+		CreateCharacter(cross(cur), "BobAgain")
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "already exists") {
+		t.Errorf("expected duplicate rejection, got %#v", aborted)
+	}
+	if TotalPlayers() != before {
+		t.Errorf("expected still %d players after rejected duplicate, got %d", before, TotalPlayers())
+	}
+}
+
+func TestDuplicateDisplayNameRejected(cur realm, t *testing.T) {
+	// RT-01: display names must be unique across addresses,
+	// case-insensitively, so the leaderboard cannot show two
+	// indistinguishable entries.
+	a := address("g1rtone00000000000000000000000000000000000")
+	testing.SetOriginCaller(a)
+	CreateCharacter(cross(cur), "RtAlice")
+	before := TotalPlayers()
+	// Same name, different address.
+	b := address("g1rttwo00000000000000000000000000000000000")
+	testing.SetOriginCaller(b)
+	aborted := revive(func() {
+		CreateCharacter(cross(cur), "RtAlice")
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "name already taken") {
+		t.Errorf("expected name-taken rejection, got %#v", aborted)
+	}
+	// Case variant of the same name.
+	c := address("g1rtthree000000000000000000000000000000000")
+	testing.SetOriginCaller(c)
+	aborted = revive(func() {
+		CreateCharacter(cross(cur), "rtalice")
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "name already taken") {
+		t.Errorf("expected case-variant name-taken rejection, got %#v", aborted)
+	}
+	// A distinct name still succeeds.
+	d := address("g1rtfour0000000000000000000000000000000000")
+	testing.SetOriginCaller(d)
+	CreateCharacter(cross(cur), "RtBob")
+	if !HasPlayer(d) || GetPlayer(d).Name != "RtBob" {
+		t.Errorf("expected distinct name RtBob to succeed")
+	}
+	if TotalPlayers() != before+1 {
+		t.Errorf("expected exactly 1 new player after rejected duplicates, got total %d (was %d)", TotalPlayers(), before)
+	}
+	if HasPlayer(b) || HasPlayer(c) {
+		t.Errorf("expected no character for rejected duplicate names")
+	}
+}
+
+func TestInvalidNamesRejected(cur realm, t *testing.T) {
+	carol := address("g1carol00000000000000000000000000000000000")
+	testing.SetOriginCaller(carol)
+	bad := []string{"", "a", "ThisNameIsFarTooLongForTheRealm", "bad!name", " lead", "trail ", "two  spaces"}
+	for _, name := range bad {
+		aborted := revive(func() {
+			CreateCharacter(cross(cur), name)
+		})
+		msg, ok := aborted.(string)
+		if !ok || !strings.Contains(msg, "invalid name") {
+			t.Errorf("name %q: expected invalid-name rejection, got %#v", name, aborted)
+		}
+	}
+	if HasPlayer(carol) {
+		t.Errorf("expected no character after all-invalid attempts")
+	}
+}
+
+func TestUnauthorizedInterrealmMutator(cur realm, t *testing.T) {
+	dave := address("g1dave000000000000000000000000000000000000")
+	testing.SetOriginCaller(dave)
+	CreateCharacter(cross(cur), "Dave")
+	// A user calling GrantXP directly must abort: only cultivation/quests may.
+	aborted := revive(func() {
+		GrantXP(cross(cur), dave, 100)
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "unauthorized caller") {
+		t.Errorf("expected unauthorized-caller abort for GrantXP, got %#v", aborted)
+	}
+	if GetPlayer(dave).XP != 0 {
+		t.Errorf("expected XP unchanged at 0 after rejected GrantXP")
+	}
+	// Same for AddMaterial as a user.
+	aborted = revive(func() {
+		AddMaterial(cross(cur), dave, "spirit_herb", 5)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "unauthorized caller") {
+		t.Errorf("expected unauthorized-caller abort for AddMaterial, got %#v", aborted)
+	}
+	if GetMaterial(dave, "spirit_herb") != 2 {
+		t.Errorf("expected starter herbs unchanged at 2, got %d", GetMaterial(dave, "spirit_herb"))
+	}
+}
+
+func TestRender(cur realm, t *testing.T) {
+	home := Render("")
+	if !strings.Contains(home, "Players") {
+		t.Errorf("home render missing title: %q", home)
+	}
+	erin := address("g1erin000000000000000000000000000000000000")
+	testing.SetOriginCaller(erin)
+	CreateCharacter(cross(cur), "Erin")
+	prof := Render("player/" + erin.String())
+	if !strings.Contains(prof, "Erin") || !strings.Contains(prof, "Mortal") {
+		t.Errorf("profile render missing name/stage: %q", prof)
+	}
+	if !strings.Contains(prof, "Spirit Herb x2") {
+		t.Errorf("profile render missing starter materials: %q", prof)
+	}
+	unknown := Render("player/g1ghost0000000000000000000000000000000000")
+	if !strings.Contains(unknown, "Unknown cultivator") {
+		t.Errorf("expected unknown-cultivator page, got %q", unknown)
+	}
+	lb := Render("leaderboard")
+	if !strings.Contains(lb, "Erin") {
+		t.Errorf("leaderboard missing Erin: %q", lb)
+	}
+	if !strings.Contains(lb, "Showing") || !strings.Contains(lb, " of ") {
+		t.Errorf("leaderboard missing paged showing line: %q", lb)
+	}
+	bad := Render("nonsense/path")
+	if !strings.Contains(bad, "Unknown path") {
+		t.Errorf("expected unknown-path page, got %q", bad)
+	}
+}
+
+// grantXPAsCultivation grants XP as if called by the cultivation realm.
+func grantXPAsCultivation(cur realm, to address, amt int64) {
+	GrantXP(cross(cur), to, amt)
+}
+
+// listPlayersPaged and topPlayersPaged are crossing wrappers around the
+// plain paged reads, so revive can catch their panics (a panic in a
+// non-crossing function called directly is not caught).
+func listPlayersPaged(cur realm, offset, limit int64) ([]types.Player, int64) {
+	return ListPlayers(offset, limit)
+}
+
+func topPlayersPaged(cur realm, offset, limit int64) ([]types.Player, int64) {
+	return TopPlayers(offset, limit)
+}
+
+func TestListPlayersPagination(cur realm, t *testing.T) {
+	addrs := []address{
+		address("g1pgalice000000000000000000000000000000000"),
+		address("g1pgbob00000000000000000000000000000000000"),
+		address("g1pgcarol000000000000000000000000000000000"),
+		address("g1pgdave0000000000000000000000000000000000"),
+		address("g1pgerin0000000000000000000000000000000000"),
+	}
+	names := []string{"PgAlice", "PgBob", "PgCarol", "PgDave", "PgErin"}
+	before := TotalPlayers()
+	for i, addr := range addrs {
+		testing.SetOriginCaller(addr)
+		testing.SetHeight(3000 + int64(i))
+		CreateCharacter(cross(cur), names[i])
+	}
+	total := before + 5
+
+	// First/second page in creation order (delta-based: my 5 occupy
+	// positions before..before+4 in the global creation-ordered list).
+	page1, tot := ListPlayers(before, 2)
+	if tot != total || len(page1) != 2 || page1[0].Addr != addrs[0] || page1[1].Addr != addrs[1] {
+		t.Errorf("expected first page [PgAlice PgBob] total %d, got %+v total %d", total, page1, tot)
+	}
+	if page1[0].CreatedHeight != 3000 || page1[1].CreatedHeight != 3001 {
+		t.Errorf("expected creation heights 3000/3001, got %d/%d", page1[0].CreatedHeight, page1[1].CreatedHeight)
+	}
+	page2, _ := ListPlayers(before+2, 2)
+	if len(page2) != 2 || page2[0].Addr != addrs[2] || page2[1].Addr != addrs[3] {
+		t.Errorf("expected second page [PgCarol PgDave], got %+v", page2)
+	}
+	page3, _ := ListPlayers(before+4, 10)
+	if len(page3) != 1 || page3[0].Addr != addrs[4] {
+		t.Errorf("expected last page [PgErin], got %+v", page3)
+	}
+
+	// Limit cap: requesting 100 returns at most 50, with the true total.
+	capped, totC := ListPlayers(0, 100)
+	if len(capped) > 50 || totC != total {
+		t.Errorf("expected capped page <= 50 entries and total %d, got %d entries total %d", total, len(capped), totC)
+	}
+
+	// Offset beyond the end: empty slice + correct total, not an error.
+	empty, totE := ListPlayers(total+100, 10)
+	if len(empty) != 0 || totE != total {
+		t.Errorf("expected empty page + total %d beyond end, got %d entries total %d", total, len(empty), totE)
+	}
+
+	// Invalid args panic.
+	aborted := revive(func() {
+		listPlayersPaged(cross(cur), -1, 10)
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "offset must be >= 0") {
+		t.Errorf("expected negative-offset panic, got %#v", aborted)
+	}
+	aborted = revive(func() {
+		listPlayersPaged(cross(cur), 0, 0)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "limit must be > 0") {
+		t.Errorf("expected zero-limit panic, got %#v", aborted)
+	}
+
+	// Deterministic order across two calls.
+	again, _ := ListPlayers(before, 2)
+	if again[0].Addr != page1[0].Addr || again[1].Addr != page1[1].Addr {
+		t.Errorf("expected deterministic order, %v vs %v", page1, again)
+	}
+}
+
+func TestTopPlayersPagination(cur realm, t *testing.T) {
+	addrs := []address{
+		address("g1pgfrank000000000000000000000000000000000"),
+		address("g1pggrace000000000000000000000000000000000"),
+		address("g1pghenry000000000000000000000000000000000"),
+		address("g1pgivan0000000000000000000000000000000000"),
+		address("g1pgjudy0000000000000000000000000000000000"),
+	}
+	names := []string{"PgFrank", "PgGrace", "PgHenry", "PgIvan", "PgJudy"}
+	before := TotalPlayers()
+	for i, addr := range addrs {
+		testing.SetOriginCaller(addr)
+		testing.SetHeight(4000 + int64(i))
+		CreateCharacter(cross(cur), names[i])
+	}
+	// Grant XP as the cultivation realm: Henry 50, Judy 40, Frank 30,
+	// Ivan 20, Grace 10. Every other player in this package has 0 XP.
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCultivation))
+	grantXPAsCultivation(cur, addrs[0], 30)
+	grantXPAsCultivation(cur, addrs[1], 10)
+	grantXPAsCultivation(cur, addrs[2], 50)
+	grantXPAsCultivation(cur, addrs[3], 20)
+	grantXPAsCultivation(cur, addrs[4], 40)
+	total := before + 5
+
+	// XP desc: Henry, Judy, Frank, Ivan, Grace.
+	want := []address{addrs[2], addrs[4], addrs[0], addrs[3], addrs[1]}
+	top, tot := TopPlayers(0, 5)
+	if tot != total || len(top) != 5 {
+		t.Fatalf("expected top 5 total %d, got %d entries total %d", total, len(top), tot)
+	}
+	for i, w := range want {
+		if top[i].Addr != w {
+			t.Errorf("expected rank %d to be %q, got %q (full order %+v)", i+1, w.String(), top[i].Addr.String(), top)
+		}
+	}
+
+	// Second page of the leaderboard.
+	page2, _ := TopPlayers(2, 2)
+	if len(page2) != 2 || page2[0].Addr != addrs[0] || page2[1].Addr != addrs[3] {
+		t.Errorf("expected second page [PgFrank PgIvan], got %+v", page2)
+	}
+
+	// Limit cap: requesting 100 returns at most 50, with the true total.
+	capped, totC := TopPlayers(0, 100)
+	if len(capped) > 50 || totC != total {
+		t.Errorf("expected capped page <= 50 entries and total %d, got %d entries total %d", total, len(capped), totC)
+	}
+
+	// Offset beyond the end: empty slice + correct total, not an error.
+	empty, totE := TopPlayers(total+100, 5)
+	if len(empty) != 0 || totE != total {
+		t.Errorf("expected empty page + total %d beyond end, got %d entries total %d", total, len(empty), totE)
+	}
+
+	// Invalid args panic.
+	aborted := revive(func() {
+		topPlayersPaged(cross(cur), -1, 10)
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "offset must be >= 0") {
+		t.Errorf("expected negative-offset panic, got %#v", aborted)
+	}
+	aborted = revive(func() {
+		topPlayersPaged(cross(cur), 0, 0)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "limit must be > 0") {
+		t.Errorf("expected zero-limit panic, got %#v", aborted)
+	}
+
+	// Deterministic order across two calls.
+	again, _ := TopPlayers(0, 5)
+	for i := range top {
+		if again[i].Addr != top[i].Addr {
+			t.Errorf("expected deterministic order, %v vs %v", top, again)
+			break
+		}
+	}
+
+	// Tiebreak: the XP-0 tail (everyone below my 5) is ordered by
+	// CreatedHeight ascending.
+	tail, _ := TopPlayers(5, 50)
+	for i, p := range tail {
+		if p.XP != 0 {
+			t.Errorf("expected tail entry %d to have 0 XP, got %+v", i, p)
+		}
+		if i > 0 && p.CreatedHeight < tail[i-1].CreatedHeight {
+			t.Errorf("expected tail ordered by CreatedHeight asc, got %d after %d", p.CreatedHeight, tail[i-1].CreatedHeight)
+		}
+	}
+}

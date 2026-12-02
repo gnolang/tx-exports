@@ -1,0 +1,13 @@
+module = "gno.land/r/g1magld5ptgzaktqcexxq0pgq5lmdf0kz6re8hlv/releases/v0"
+gno = "0.9"
+
+# public: every version of every project it lists imports it to ask "am I the
+# latest", and a private realm cannot be imported at all. The price is the one
+# AGENTS.md names: this code is frozen at the first deploy, so the API is kept
+# to what a version needs and nothing an owner would want to change later. The
+# state (projects, releases, statuses) stays writable; only the code is fixed.
+
+[source]
+  repository = "https://github.com/moul/gno-contracts"
+  path = "r/moul/releases"
+  revision = "faede5e5d4e0a9ba68012b1ae223d2e08b1629e7"

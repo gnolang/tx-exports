@@ -1,0 +1,7 @@
+module = "gno.land/p/g1magld5ptgzaktqcexxq0pgq5lmdf0kz6re8hlv/x/daily/cowsay/v1"
+gno = "0.9"
+
+[source]
+  repository = "https://github.com/moul/gno-contracts"
+  path = "p/moul/x/daily/cowsay"
+  revision = "faede5e5d4e0a9ba68012b1ae223d2e08b1629e7"

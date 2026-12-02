@@ -1,0 +1,9 @@
+module = "gno.land/r/g1magld5ptgzaktqcexxq0pgq5lmdf0kz6re8hlv/x/plan9/ns/v2"
+gno = "0.9"
+
+# public: imported by r/moul/x/plan9/dev, which is what the pair is for
+
+[source]
+  repository = "https://github.com/moul/gno-contracts"
+  path = "r/moul/x/plan9/ns"
+  revision = "ac8cbeb81ed254905a18acf6937657d2c4b11e95"

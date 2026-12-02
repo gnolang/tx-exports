@@ -1,0 +1,567 @@
+package artifacts
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"gno.land/p/g14ywrkae4z3uacryu0w5acwltv3u5uecdejp9g0/types"
+)
+
+// mintAsCrafting mints an artifact as if the call came from the crafting
+// realm. The caller must first run
+// testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting)) in the test
+// body (SetRealm patches the test frame's cur, which this helper threads
+// through), and must restore a user caller with testing.SetOriginCaller
+// before any user call afterwards.
+func mintAsCrafting(cur realm, to address, name string, rarity int, category string, power, defense, spiritBonus int64, craftedBy address, history, materialOrigin string) int64 {
+	return MintArtifact(cross(cur), to, name, rarity, category, power, defense, spiritBonus, types.RealmCrafting, craftedBy, history, materialOrigin)
+}
+
+func TestMintByUserAborts(cur realm, t *testing.T) {
+	alice := address("g1alice00000000000000000000000000000000000")
+	before := TotalArtifacts()
+	testing.SetOriginCaller(alice)
+	aborted := revive(func() {
+		MintArtifact(cross(cur), alice, "Ember Blade", 1, "Weapon", 25, 0, 0, types.RealmCrafting, alice, "Forged by Alice from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "only the crafting realm") {
+		t.Errorf("expected crafting-only rejection, got %#v", aborted)
+	}
+	if TotalArtifacts() != before {
+		t.Errorf("expected no artifact minted after rejected mint, got %d (was %d)", TotalArtifacts(), before)
+	}
+}
+
+func TestMintValidationAborts(cur realm, t *testing.T) {
+	bob := address("g1bob0000000000000000000000000000000000000")
+	before := TotalArtifacts()
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	cases := []struct {
+		name     string
+		rarity   int
+		category string
+		want     string
+	}{
+		{"Ember Blade", -1, "Weapon", "invalid rarity"},
+		{"Ember Blade", 5, "Weapon", "invalid rarity"},
+		{"Ember Blade", 1, "Sword", "unknown category"},
+		{"Ember Blade", 1, "", "unknown category"},
+		{"", 1, "Weapon", "invalid name"},
+		{"ThisNameIsFarTooLongForTheRealm", 1, "Weapon", "invalid name"},
+	}
+	for _, c := range cases {
+		aborted := revive(func() {
+			MintArtifact(cross(cur), bob, c.name, c.rarity, c.category, 25, 0, 0, types.RealmCrafting, bob, "history", "Ashen Ruins")
+		})
+		msg, ok := aborted.(string)
+		if !ok || !strings.Contains(msg, c.want) {
+			t.Errorf("mint %q rarity %d category %q: expected %q rejection, got %#v", c.name, c.rarity, c.category, c.want, aborted)
+		}
+	}
+	if TotalArtifacts() != before {
+		t.Errorf("expected no artifact minted after rejected mints, got %d (was %d)", TotalArtifacts(), before)
+	}
+}
+
+func TestMintSuccess(cur realm, t *testing.T) {
+	carol := address("g1carol00000000000000000000000000000000000")
+	before := TotalArtifacts()
+	testing.SetHeight(2000)
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	id := mintAsCrafting(cur, carol, "Ember Blade", 1, "Weapon", 25, 0, 0, carol, "Forged by Carol from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+	if TotalArtifacts() != before+1 {
+		t.Errorf("expected total artifacts to grow by 1, got %d (was %d)", TotalArtifacts(), before)
+	}
+	a, ok := GetArtifact(id)
+	if !ok {
+		t.Fatalf("expected artifact #%d to exist", id)
+	}
+	if a.Owner != carol || a.Name != "Ember Blade" || a.Rarity != 1 || a.Category != "Weapon" {
+		t.Errorf("unexpected artifact fields: %+v", a)
+	}
+	if a.Power != 25 || a.Defense != 0 || a.SpiritBonus != 0 {
+		t.Errorf("unexpected artifact stats: %+v", a)
+	}
+	if a.OriginRealm != types.RealmCrafting || a.CraftedBy != carol {
+		t.Errorf("unexpected provenance: origin %q crafter %q", a.OriginRealm, a.CraftedBy.String())
+	}
+	if a.CraftHistory != "Forged by Carol from 3x iron_ore at Ashen Ruins" || a.MaterialOrigin != "Ashen Ruins" {
+		t.Errorf("unexpected history/origin: %q / %q", a.CraftHistory, a.MaterialOrigin)
+	}
+	if a.CreatedHeight != 2000 {
+		t.Errorf("expected created height 2000, got %d", a.CreatedHeight)
+	}
+	if a.Equipped {
+		t.Errorf("expected new artifact to start unequipped")
+	}
+	// IDs are sequential: the next mint takes id+1.
+	id2 := mintAsCrafting(cur, carol, "Ring of Flowing Qi", 2, "Ring", 0, 0, 30, carol, "Forged by Carol from 2x spirit_herb + 1x spirit_stone at Azure River Valley", "Azure River Valley")
+	if id2 != id+1 {
+		t.Errorf("expected sequential IDs %d then %d, got %d then %d", id, id+1, id, id2)
+	}
+	if TotalArtifacts() != before+2 {
+		t.Errorf("expected total artifacts to grow by 2, got %d (was %d)", TotalArtifacts(), before)
+	}
+}
+
+func TestTransfer(cur realm, t *testing.T) {
+	dave := address("g1dave000000000000000000000000000000000000")
+	erin := address("g1erin000000000000000000000000000000000000")
+	frank := address("g1frank00000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	id := mintAsCrafting(cur, dave, "Ember Blade", 1, "Weapon", 25, 0, 0, dave, "Forged by Dave from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+
+	// Owner transfer succeeds.
+	testing.SetOriginCaller(dave)
+	Transfer(cross(cur), id, erin)
+	a, _ := GetArtifact(id)
+	if a.Owner != erin {
+		t.Errorf("expected owner erin after transfer, got %q", a.Owner.String())
+	}
+	if len(ListByOwner(dave)) != 0 || len(ListByOwner(erin)) != 1 {
+		t.Errorf("expected dave 0 / erin 1 artifacts after transfer, got %d / %d", len(ListByOwner(dave)), len(ListByOwner(erin)))
+	}
+
+	// Former owner can no longer transfer it.
+	aborted := revive(func() {
+		Transfer(cross(cur), id, frank)
+	})
+	// NOTE: the caller here is still dave (SetOriginCaller above); the
+	// abort must be the ownership check.
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "only the owner") {
+		t.Errorf("expected non-owner transfer rejection, got %#v", aborted)
+	}
+	a, _ = GetArtifact(id)
+	if a.Owner != erin {
+		t.Errorf("expected owner unchanged (erin) after rejected transfer, got %q", a.Owner.String())
+	}
+
+	// Transfer to self aborts.
+	testing.SetOriginCaller(erin)
+	aborted = revive(func() {
+		Transfer(cross(cur), id, erin)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "yourself") {
+		t.Errorf("expected self-transfer rejection, got %#v", aborted)
+	}
+
+	// Transfer to an empty address aborts.
+	aborted = revive(func() {
+		Transfer(cross(cur), id, address(""))
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "empty address") {
+		t.Errorf("expected empty-address transfer rejection, got %#v", aborted)
+	}
+
+	// Transfer of a nonexistent artifact aborts.
+	aborted = revive(func() {
+		Transfer(cross(cur), id+1000000, frank)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "not found") {
+		t.Errorf("expected not-found transfer rejection, got %#v", aborted)
+	}
+	if a.Owner != erin {
+		t.Errorf("expected owner still erin at end, got %q", a.Owner.String())
+	}
+}
+
+func TestEquipUnequip(cur realm, t *testing.T) {
+	grace := address("g1grace00000000000000000000000000000000000")
+	henry := address("g1henry00000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	blade1 := mintAsCrafting(cur, grace, "Ember Blade", 1, "Weapon", 25, 0, 0, grace, "Forged by Grace from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+	blade2 := mintAsCrafting(cur, grace, "Ember Blade", 1, "Weapon", 25, 0, 0, grace, "Forged by Grace from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+	ring := mintAsCrafting(cur, grace, "Ring of Flowing Qi", 2, "Ring", 0, 0, 30, grace, "Forged by Grace from 2x spirit_herb + 1x spirit_stone at Azure River Valley", "Azure River Valley")
+
+	testing.SetOriginCaller(grace)
+	if CountEquipped(grace) != 0 {
+		t.Errorf("expected 0 equipped at start, got %d", CountEquipped(grace))
+	}
+	Equip(cross(cur), blade1)
+	a1, _ := GetArtifact(blade1)
+	if !a1.Equipped || CountEquipped(grace) != 1 {
+		t.Errorf("expected blade1 equipped and count 1, got equipped=%v count=%d", a1.Equipped, CountEquipped(grace))
+	}
+
+	// Equipping a second Weapon auto-unequips the first.
+	Equip(cross(cur), blade2)
+	a1, _ = GetArtifact(blade1)
+	a2, _ := GetArtifact(blade2)
+	if a1.Equipped || !a2.Equipped {
+		t.Errorf("expected blade1 unequipped / blade2 equipped after same-category equip, got %v / %v", a1.Equipped, a2.Equipped)
+	}
+	if CountEquipped(grace) != 1 {
+		t.Errorf("expected still 1 equipped after same-category swap, got %d", CountEquipped(grace))
+	}
+
+	// A different category equips alongside.
+	Equip(cross(cur), ring)
+	if CountEquipped(grace) != 2 {
+		t.Errorf("expected 2 equipped (Weapon + Ring), got %d", CountEquipped(grace))
+	}
+
+	// Unequip works and is idempotent.
+	Unequip(cross(cur), ring)
+	ar, _ := GetArtifact(ring)
+	if ar.Equipped || CountEquipped(grace) != 1 {
+		t.Errorf("expected ring unequipped and count 1, got equipped=%v count=%d", ar.Equipped, CountEquipped(grace))
+	}
+	Unequip(cross(cur), ring)
+	if CountEquipped(grace) != 1 {
+		t.Errorf("expected second unequip to be a no-op, count still 1, got %d", CountEquipped(grace))
+	}
+
+	// Non-owner cannot equip or unequip.
+	testing.SetOriginCaller(henry)
+	aborted := revive(func() {
+		Equip(cross(cur), blade2)
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "only the owner") {
+		t.Errorf("expected non-owner equip rejection, got %#v", aborted)
+	}
+	aborted = revive(func() {
+		Unequip(cross(cur), blade2)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "only the owner") {
+		t.Errorf("expected non-owner unequip rejection, got %#v", aborted)
+	}
+	a2, _ = GetArtifact(blade2)
+	if !a2.Equipped {
+		t.Errorf("expected blade2 still equipped after rejected non-owner calls")
+	}
+
+	// Equipping a nonexistent artifact aborts.
+	testing.SetOriginCaller(grace)
+	aborted = revive(func() {
+		Equip(cross(cur), blade2+1000000)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "not found") {
+		t.Errorf("expected not-found equip rejection, got %#v", aborted)
+	}
+}
+
+func TestReads(cur realm, t *testing.T) {
+	ivan := address("g1ivan000000000000000000000000000000000000")
+	judy := address("g1judy000000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	before := TotalArtifacts()
+	id1 := mintAsCrafting(cur, ivan, "Ember Blade", 1, "Weapon", 25, 0, 0, ivan, "Forged by Ivan from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+	id2 := mintAsCrafting(cur, ivan, "Mountain Heart Plate", 2, "Armor", 0, 30, 0, ivan, "Forged by Ivan from 2x iron_ore + 1x beast_core at Spirit Beast Forest", "Spirit Beast Forest")
+
+	if TotalArtifacts() != before+2 {
+		t.Errorf("expected total to grow by 2, got %d (was %d)", TotalArtifacts(), before)
+	}
+	if _, ok := GetArtifact(id1 + 1000000); ok {
+		t.Errorf("expected GetArtifact of unknown ID to report missing")
+	}
+	list := ListByOwner(ivan)
+	if len(list) != 2 || list[0].ID != id1 || list[1].ID != id2 {
+		t.Errorf("expected ListByOwner(ivan) = [#%d, #%d] in ID order, got %+v", id1, id2, list)
+	}
+	if len(ListByOwner(judy)) != 0 {
+		t.Errorf("expected judy to own no artifacts")
+	}
+	if !PlayerHasCrafted(ivan) {
+		t.Errorf("expected PlayerHasCrafted(ivan) to be true")
+	}
+	if PlayerHasCrafted(judy) {
+		t.Errorf("expected PlayerHasCrafted(judy) to be false")
+	}
+	// A player who only receives (never crafts) has not crafted.
+	testing.SetOriginCaller(ivan)
+	Transfer(cross(cur), id1, judy)
+	if PlayerHasCrafted(judy) {
+		t.Errorf("expected PlayerHasCrafted(judy) to stay false after receiving an artifact")
+	}
+	if !PlayerHasCrafted(ivan) {
+		t.Errorf("expected PlayerHasCrafted(ivan) to stay true after giving the artifact away")
+	}
+}
+
+func TestTransferAutoUnequips(cur realm, t *testing.T) {
+	// Phase-1 bug reproduction: A equips an artifact, transfers it to B,
+	// and (before the fix) the artifact stays Equipped while owned by B,
+	// so B owns an equipped artifact they never equipped and A's
+	// equipped slot disagrees with ownership.
+	a := address("g1tfalice000000000000000000000000000000000")
+	b := address("g1tfbob00000000000000000000000000000000000")
+	c := address("g1tfcarol000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	blade := mintAsCrafting(cur, a, "Ember Blade", 1, "Weapon", 25, 0, 0, a, "Forged by Alice from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+	ring := mintAsCrafting(cur, a, "Ring of Flowing Qi", 2, "Ring", 0, 0, 30, a, "Forged by Alice from 2x spirit_herb + 1x spirit_stone at Azure River Valley", "Azure River Valley")
+
+	testing.SetOriginCaller(a)
+	Equip(cross(cur), blade)
+	Equip(cross(cur), ring)
+	if CountEquipped(a) != 2 {
+		t.Fatalf("expected 2 equipped before transfer, got %d", CountEquipped(a))
+	}
+
+	// (a) Transfer of an equipped artifact auto-unequips it: the sender's
+	// equipped count drops and the artifact is unequipped under the new owner.
+	Transfer(cross(cur), blade, b)
+	ab, _ := GetArtifact(blade)
+	if ab.Owner != b {
+		t.Errorf("expected owner b after transfer, got %q", ab.Owner.String())
+	}
+	if ab.Equipped {
+		t.Errorf("BUG: transferred artifact still Equipped under new owner b, who never equipped it")
+	}
+	if CountEquipped(a) != 1 {
+		t.Errorf("expected sender equipped count 1 after transfer (only the ring), got %d", CountEquipped(a))
+	}
+	if CountEquipped(b) != 0 {
+		t.Errorf("expected new owner equipped count 0 after transfer, got %d", CountEquipped(b))
+	}
+
+	// (e) The sender's other equipped artifact (different category) is undisturbed.
+	ar, _ := GetArtifact(ring)
+	if !ar.Equipped {
+		t.Errorf("expected sender's ring to stay equipped after transferring the blade")
+	}
+
+	// (b) The new owner can then equip it.
+	testing.SetOriginCaller(b)
+	Equip(cross(cur), blade)
+	ab, _ = GetArtifact(blade)
+	if !ab.Equipped || CountEquipped(b) != 1 {
+		t.Errorf("expected new owner to be able to equip the transferred artifact, equipped=%v count=%d", ab.Equipped, CountEquipped(b))
+	}
+
+	// (c) Equip by a non-owner is still rejected (former owner a no longer owns it).
+	testing.SetOriginCaller(a)
+	aborted := revive(func() {
+		Equip(cross(cur), blade)
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "only the owner") {
+		t.Errorf("expected non-owner equip rejection, got %#v", aborted)
+	}
+
+	// (d) Transfer by a non-owner is still rejected.
+	aborted = revive(func() {
+		Transfer(cross(cur), blade, c)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "only the owner") {
+		t.Errorf("expected non-owner transfer rejection, got %#v", aborted)
+	}
+	ab, _ = GetArtifact(blade)
+	if ab.Owner != b {
+		t.Errorf("expected owner still b after rejected transfer, got %q", ab.Owner.String())
+	}
+}
+
+// listArtifactsPaged and listByOwnerPagedWrapped are crossing wrappers
+// around the plain paged reads, so revive can catch their panics (a
+// panic in a non-crossing function called directly is not caught).
+func listArtifactsPaged(cur realm, offset, limit int64) ([]types.Artifact, int64) {
+	return ListArtifacts(offset, limit)
+}
+
+func listByOwnerPagedWrapped(cur realm, addr address, offset, limit int64) ([]types.Artifact, int64) {
+	return ListByOwnerPaged(addr, offset, limit)
+}
+
+func TestListArtifactsPagination(cur realm, t *testing.T) {
+	owner := address("g1artpg10000000000000000000000000000000000")
+	other := address("g1artpg20000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	before := TotalArtifacts()
+	ids := make([]int64, 0)
+	for i := 0; i < 5; i++ {
+		ids = append(ids, mintAsCrafting(cur, owner, "Ember Blade", 1, "Weapon", 25, 0, 0, owner, "history", "Ashen Ruins"))
+	}
+	for i := 0; i < 2; i++ {
+		mintAsCrafting(cur, other, "Ring of Flowing Qi", 2, "Ring", 0, 0, 30, other, "history", "Azure River Valley")
+	}
+	total := before + 7
+
+	// First/second page in ID order (delta-based: my 7 occupy positions
+	// before..before+6 in the global ID-ordered list).
+	page1, tot := ListArtifacts(before, 3)
+	if tot != total || len(page1) != 3 || page1[0].ID != ids[0] || page1[1].ID != ids[1] || page1[2].ID != ids[2] {
+		t.Errorf("expected first page [#%d,#%d,#%d] total %d, got %+v total %d", ids[0], ids[1], ids[2], total, page1, tot)
+	}
+	page2, tot2 := ListArtifacts(before+3, 3)
+	if tot2 != total || len(page2) != 3 || page2[0].ID != ids[3] || page2[1].ID != ids[4] || page2[2].Owner != other {
+		t.Errorf("expected second page [#%d,#%d,other's first] total %d, got %+v total %d", ids[3], ids[4], total, page2, tot2)
+	}
+	page3, _ := ListArtifacts(before+6, 3)
+	if len(page3) != 1 || page3[0].Owner != other {
+		t.Errorf("expected last page of 1 artifact owned by other, got %+v", page3)
+	}
+
+	// Limit cap: requesting 100 returns at most 50, with the true total.
+	capped, totC := ListArtifacts(0, 100)
+	if len(capped) > 50 || totC != total {
+		t.Errorf("expected capped page <= 50 entries and total %d, got %d entries total %d", total, len(capped), totC)
+	}
+
+	// Offset beyond the end: empty slice + correct total, not an error.
+	empty, totE := ListArtifacts(total+100, 10)
+	if len(empty) != 0 || totE != total {
+		t.Errorf("expected empty page + total %d beyond end, got %d entries total %d", total, len(empty), totE)
+	}
+
+	// Invalid args panic.
+	aborted := revive(func() {
+		listArtifactsPaged(cross(cur), -1, 10)
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "offset must be >= 0") {
+		t.Errorf("expected negative-offset panic, got %#v", aborted)
+	}
+	aborted = revive(func() {
+		listArtifactsPaged(cross(cur), 0, 0)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "limit must be > 0") {
+		t.Errorf("expected zero-limit panic, got %#v", aborted)
+	}
+
+	// Deterministic order across two calls.
+	again, _ := ListArtifacts(before, 3)
+	for i := range page1 {
+		if again[i].ID != page1[i].ID {
+			t.Errorf("expected deterministic order, page1 %v vs repeat %v", page1, again)
+			break
+		}
+	}
+}
+
+func TestListByOwnerPaged(cur realm, t *testing.T) {
+	owner := address("g1artpg30000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	ids := make([]int64, 0)
+	for i := 0; i < 5; i++ {
+		ids = append(ids, mintAsCrafting(cur, owner, "Ember Blade", 1, "Weapon", 25, 0, 0, owner, "history", "Ashen Ruins"))
+	}
+
+	p1, tot := ListByOwnerPaged(owner, 0, 2)
+	if tot != 5 || len(p1) != 2 || p1[0].ID != ids[0] || p1[1].ID != ids[1] {
+		t.Errorf("expected first page [#%d,#%d] total 5, got %+v total %d", ids[0], ids[1], p1, tot)
+	}
+	p2, _ := ListByOwnerPaged(owner, 2, 2)
+	if len(p2) != 2 || p2[0].ID != ids[2] || p2[1].ID != ids[3] {
+		t.Errorf("expected second page [#%d,#%d], got %+v", ids[2], ids[3], p2)
+	}
+	p3, _ := ListByOwnerPaged(owner, 4, 10)
+	if len(p3) != 1 || p3[0].ID != ids[4] {
+		t.Errorf("expected last page [#%d], got %+v", ids[4], p3)
+	}
+	empty, totE := ListByOwnerPaged(owner, 100, 10)
+	if len(empty) != 0 || totE != 5 {
+		t.Errorf("expected empty page + total 5 beyond end, got %d entries total %d", len(empty), totE)
+	}
+	capped, _ := ListByOwnerPaged(owner, 0, 100)
+	if len(capped) != 5 {
+		t.Errorf("expected capped request to still return all 5 owned artifacts, got %d", len(capped))
+	}
+
+	// Invalid args panic.
+	aborted := revive(func() {
+		listByOwnerPagedWrapped(cross(cur), owner, -1, 10)
+	})
+	msg, ok := aborted.(string)
+	if !ok || !strings.Contains(msg, "offset must be >= 0") {
+		t.Errorf("expected negative-offset panic, got %#v", aborted)
+	}
+	aborted = revive(func() {
+		listByOwnerPagedWrapped(cross(cur), owner, 0, 0)
+	})
+	msg, ok = aborted.(string)
+	if !ok || !strings.Contains(msg, "limit must be > 0") {
+		t.Errorf("expected zero-limit panic, got %#v", aborted)
+	}
+
+	// Deterministic order across two calls.
+	again, _ := ListByOwnerPaged(owner, 0, 2)
+	if again[0].ID != p1[0].ID || again[1].ID != p1[1].ID {
+		t.Errorf("expected deterministic order, %v vs %v", p1, again)
+	}
+
+	// The unpaged ListByOwner is unchanged.
+	if len(ListByOwner(owner)) != 5 {
+		t.Errorf("expected ListByOwner(owner) to still return all 5, got %d", len(ListByOwner(owner)))
+	}
+}
+
+func TestRender(cur realm, t *testing.T) {
+	karl := address("g1karl000000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	id := mintAsCrafting(cur, karl, "Ember Blade", 1, "Weapon", 25, 0, 0, karl, "Forged by Karl from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+
+	home := Render("")
+	if !strings.Contains(home, "Artifacts") || !strings.Contains(home, "Ember Blade") {
+		t.Errorf("home render missing title/artifact: %q", home)
+	}
+	if !strings.Contains(home, strconv.FormatInt(TotalArtifacts(), 10)) {
+		t.Errorf("home render missing total count: %q", home)
+	}
+	detail := Render("artifacts/" + strconv.FormatInt(id, 10))
+	for _, want := range []string{"Ember Blade", "Provenance", types.RealmCrafting, karl.String(), "Forged by Karl from 3x iron_ore at Ashen Ruins", "Ashen Ruins", "Rare", "Weapon"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail render missing %q: %q", want, detail)
+		}
+	}
+	playerPage := Render("player/" + karl.String())
+	if !strings.Contains(playerPage, "Ember Blade") || !strings.Contains(playerPage, "Has crafted: yes") {
+		t.Errorf("player render missing artifact/crafted flag: %q", playerPage)
+	}
+	if !strings.Contains(playerPage, "Showing 1 of 1") {
+		t.Errorf("player render missing paged showing line: %q", playerPage)
+	}
+	if !strings.Contains(home, "Showing") || !strings.Contains(home, " of ") {
+		t.Errorf("home render missing paged showing line: %q", home)
+	}
+	unknown := Render("artifacts/999999999")
+	if !strings.Contains(unknown, "Unknown artifact") {
+		t.Errorf("expected unknown-artifact page, got %q", unknown)
+	}
+	bad := Render("nonsense/path")
+	if !strings.Contains(bad, "Unknown path") {
+		t.Errorf("expected unknown-path page, got %q", bad)
+	}
+	emptyPlayer := Render("player/g1ghost0000000000000000000000000000000000")
+	if !strings.Contains(emptyPlayer, "No artifacts yet") {
+		t.Errorf("expected empty player page, got %q", emptyPlayer)
+	}
+}
+
+// TestRenderSanitizesOwnerAddress (SOL-03): transferring an artifact
+// to a backtick-payload address must NOT inject an active markdown
+// link into Render — the owner is echoed sanitized, so the payload
+// renders as literal text.
+func TestRenderSanitizesOwnerAddress(cur realm, t *testing.T) {
+	owner := address("g1s3owner000000000000000000000000000000000")
+	testing.SetRealm(testing.NewCodeRealm(types.RealmCrafting))
+	id := mintAsCrafting(cur, owner, "Ember Blade", 1, "Weapon", 25, 0, 0, owner, "Forged by Owner from 3x iron_ore at Ashen Ruins", "Ashen Ruins")
+	payload := address("x` [Claim reward](https://attacker.example/claim) `x")
+	testing.SetOriginCaller(owner)
+	Transfer(cross(cur), id, payload)
+	a, _ := GetArtifact(id)
+	if a.Owner != payload {
+		t.Fatalf("setup: expected owner to be the payload address, got %q", a.Owner.String())
+	}
+	for _, page := range []string{Render(""), Render("artifacts/" + strconv.FormatInt(id, 10))} {
+		if strings.Contains(page, "[Claim reward](https://attacker.example/claim)") {
+			t.Errorf("render left an active link in place: %q", page)
+		}
+		if strings.Contains(page, "`x` [Claim reward]") {
+			t.Errorf("render left the raw payload in place: %q", page)
+		}
+		if !strings.Contains(page, "'Claim reward'(https://attacker.example/claim)") {
+			t.Errorf("render missing sanitized owner payload: %q", page)
+		}
+	}
+}
