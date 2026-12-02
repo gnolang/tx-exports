@@ -1,0 +1,8 @@
+module = "gno.land/r/g1magld5ptgzaktqcexxq0pgq5lmdf0kz6re8hlv/wrapping/v0"
+gno = "0.9"
+private = true
+
+[source]
+  repository = "https://github.com/moul/gno-contracts"
+  path = "r/moul/wrapping"
+  revision = "6bcaa95e8ce165175c9e81b3982106b274aa3400"
