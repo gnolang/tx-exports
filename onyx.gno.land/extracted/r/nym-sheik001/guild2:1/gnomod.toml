@@ -1,0 +1,5 @@
+# Namespace set 2026-12-03: deployer key's address-based namespace (always valid, no
+# registration needed). Will switch to a registered nym- name if one is claimed
+# before deploy; see deploy notes.
+module = "gno.land/r/nym-sheik001/guild2"
+gno = "0.9"
