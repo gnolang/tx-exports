@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-361866
+362415
 ```
 
 ## addpkgs
@@ -652,7 +652,7 @@
 ## top realm calls
 ```
   33966 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
-  31485 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
+  31487 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
   14309 "gno.land/r/gnoland/wugnot"
    9862 "gno.land/r/akkadia/beta/abt"
@@ -664,10 +664,10 @@
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5392 "gno.land/r/gnoswap/gns"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
-   4857 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
+   4879 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
-   3002 "gno.land/r/akkadia/beta/lotto"
-   1640 "gno.land/r/gnoswap/order/dca"
+   3014 "gno.land/r/akkadia/beta/lotto"
+   1656 "gno.land/r/gnoswap/order/dca"
    1502 "gno.land/r/gnoswap/gnft"
    1244 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
