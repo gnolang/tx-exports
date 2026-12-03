@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-362415
+363014
 ```
 
 ## addpkgs
@@ -652,26 +652,26 @@
 ## top realm calls
 ```
   33966 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
-  31487 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
+  31489 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14309 "gno.land/r/gnoland/wugnot"
-   9862 "gno.land/r/akkadia/beta/abt"
-   6986 "gno.land/r/gnoswap/staker"
-   6356 "gno.land/r/gnoswap/launchpad"
-   6271 "gno.land/r/gnoswap/position"
-   6207 "gno.land/r/gnoswap/gov/staker"
-   5656 "gno.land/r/gnoswap/router"
+  14324 "gno.land/r/gnoland/wugnot"
+   9878 "gno.land/r/akkadia/beta/abt"
+   7004 "gno.land/r/gnoswap/staker"
+   6402 "gno.land/r/gnoswap/launchpad"
+   6288 "gno.land/r/gnoswap/position"
+   6272 "gno.land/r/gnoswap/gov/staker"
+   5664 "gno.land/r/gnoswap/router"
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
-   5392 "gno.land/r/gnoswap/gns"
+   5412 "gno.land/r/gnoswap/gns"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
-   4879 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
+   4903 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    3014 "gno.land/r/akkadia/beta/lotto"
-   1656 "gno.land/r/gnoswap/order/dca"
-   1502 "gno.land/r/gnoswap/gnft"
-   1244 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
+   1674 "gno.land/r/gnoswap/order/dca"
+   1505 "gno.land/r/gnoswap/gnft"
+   1246 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
-    838 "gno.land/r/gnoswap/emission"
+    850 "gno.land/r/gnoswap/emission"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
     350 "gno.land/r/nym-thegnomic001/gnomic"
@@ -686,7 +686,7 @@
     138 "gno.land/r/gnoland/blog"
     138 "gno.land/r/sys/namereg/v0"
     122 "gno.land/r/sys/users"
-    114 "gno.land/r/gnoswap/gov/governance"
+    115 "gno.land/r/gnoswap/gov/governance"
     112 "gno.land/r/g1t2kg2vtr3fukg43eujkn6x53gfdyakhngt4sfd/gnofly/nfts/planes"
      99 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble"
      93 "gno.land/r/g1t2kg2vtr3fukg43eujkn6x53gfdyakhngt4sfd/gnofly/game/v0"
