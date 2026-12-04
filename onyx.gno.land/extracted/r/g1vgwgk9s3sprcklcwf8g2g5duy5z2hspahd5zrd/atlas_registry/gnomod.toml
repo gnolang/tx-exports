@@ -1,0 +1,4 @@
+# Atlas registry realm, deployed to the Onyx testnet (chain onyx-1)
+# under the deployer's own address namespace.
+module = "gno.land/r/g1vgwgk9s3sprcklcwf8g2g5duy5z2hspahd5zrd/atlas_registry"
+gno = "0.9"

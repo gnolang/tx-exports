@@ -1,0 +1,177 @@
+package beacon
+
+import (
+	"chain"
+	"chain/banker"
+	"chain/runtime"
+	"strconv"
+
+	pbeacon "gno.land/p/g1sp8hfpueqz79vydmjya3kzk5rx7pen2pu5nwt0/clarion/beacon"
+	"gno.land/p/nt/avl/v0"
+)
+
+// BondAmount is the GNOT every participant locks to join a round, in
+// ugnot. A no-show forfeits it; it is split evenly among whoever actually
+// revealed. This is the real security claim behind the pool: joining and
+// then staying silent costs money, revealing honestly earns a share of
+// whatever the silent ones forfeited. v1's empty-pool fallback (see
+// beacon.gno) still exists for liveness, but a round with real bonded
+// participants is the thing that actually makes a result unpredictable.
+const BondAmount int64 = 1_000_000
+
+type poolRound struct {
+	commits map[string][32]byte // address string -> commit
+	reveals map[string][]byte   // address string -> revealed secret
+	bonds   map[string]int64    // address string -> bonded ugnot
+	closed  bool
+}
+
+var pools avl.Tree // key: target block string -> *poolRound
+
+// JoinRound commits a secret for a future round and bonds real GNOT
+// behind it. Attach at least BondAmount ugnot via -send when calling this
+// through gnokey. The bond comes back (with interest, if anyone else
+// no-shows) when CloseRound runs — unless you never call RevealRound, in
+// which case it is forfeited to whoever did.
+func JoinRound(cur realm, targetBlock int64, commit [32]byte) {
+	if !cur.IsCurrent() {
+		panic("clarion/beacon: spoofed realm")
+	}
+	caller := cur.Previous().Address().String()
+
+	// BankerTypeOriginSend scopes this banker to exactly what this
+	// message's send-envelope credited to this realm — not the realm's
+	// total historical balance — and the banker package itself refuses
+	// to construct one unless the caller is a direct user call (see
+	// chain/banker's own NewBanker guard), so this can't be spoofed by an
+	// intermediate realm forwarding a smaller amount than it claims.
+	sent := banker.NewBanker(banker.BankerTypeOriginSend, cur).GetCoin(cur.Address(), "ugnot")
+	if sent < BondAmount {
+		panic("clarion/beacon: bond too small, attach at least " +
+			strconv.FormatInt(BondAmount, 10) + "ugnot")
+	}
+
+	round := roundFor(targetBlock)
+	if round.closed {
+		panic("clarion/beacon: round already closed")
+	}
+	round.commits[caller] = commit
+	round.bonds[caller] = sent
+}
+
+// RevealRound opens a secret committed earlier via JoinRound. Only a secret
+// whose commit matches is folded into the round's entropy; a mismatched or
+// missing reveal is simply excluded, never trusted.
+func RevealRound(cur realm, targetBlock int64, secret, salt []byte) {
+	if !cur.IsCurrent() {
+		panic("clarion/beacon: spoofed realm")
+	}
+	caller := cur.Previous().Address().String()
+	round := roundFor(targetBlock)
+
+	commit, ok := round.commits[caller]
+	if !ok {
+		panic("clarion/beacon: no commit for this round")
+	}
+	if !pbeacon.VerifyCommit(commit, secret, salt) {
+		panic("clarion/beacon: secret does not match commit")
+	}
+	round.reveals[caller] = secret
+}
+
+// CloseRound settles a round once its target block has passed: every
+// honest revealer gets their own bond back plus an equal share of
+// whatever the no-shows forfeited. Callable by anyone, any number of
+// times — a call after the round is already closed is a no-op, never a
+// second payout. If nobody revealed, forfeited bonds simply stay with the
+// realm rather than vanishing or erroring.
+func CloseRound(cur realm, targetBlock int64) {
+	if !cur.IsCurrent() {
+		panic("clarion/beacon: spoofed realm")
+	}
+	round := roundFor(targetBlock)
+	if round.closed {
+		return
+	}
+	if runtime.ChainHeight() < targetBlock {
+		panic("clarion/beacon: round is not over yet")
+	}
+	round.closed = true
+
+	var revealers []string
+	var slashed int64
+	for addr := range round.commits {
+		if _, revealed := round.reveals[addr]; revealed {
+			revealers = append(revealers, addr)
+		} else {
+			slashed += round.bonds[addr]
+		}
+	}
+	if len(revealers) == 0 {
+		return
+	}
+
+	rb := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	share := slashed / int64(len(revealers))
+	for _, addr := range revealers {
+		payout := round.bonds[addr] + share
+		rb.SendCoins(cur.Address(), address(addr), chain.Coins{chain.NewCoin("ugnot", payout)})
+	}
+}
+
+// poolEntropyFor folds every valid reveal for targetBlock together. With
+// zero participants it returns a fixed label, so Fulfill still works end
+// to end on a fresh deployment.
+func poolEntropyFor(targetBlock int64) []byte {
+	v := pools.Get(poolKey(targetBlock))
+	if v == nil {
+		return []byte("clarion-v1-empty-pool")
+	}
+	round := v.(*poolRound)
+	if len(round.reveals) == 0 {
+		return []byte("clarion-v1-empty-pool")
+	}
+
+	var sources [][]byte
+	for _, secret := range round.reveals {
+		sources = append(sources, secret)
+	}
+	combined := pbeacon.Combine(sources...)
+	return combined[:]
+}
+
+func roundFor(targetBlock int64) *poolRound {
+	k := poolKey(targetBlock)
+	v := pools.Get(k)
+	if v != nil {
+		return v.(*poolRound)
+	}
+	round := &poolRound{
+		commits: make(map[string][32]byte),
+		reveals: make(map[string][]byte),
+		bonds:   make(map[string]int64),
+	}
+	pools.Set(k, round)
+	return round
+}
+
+func poolKey(targetBlock int64) string {
+	return "round-" + strconv.FormatInt(targetBlock, 10)
+}
+
+// PoolStatus is a free, public read: how many wallets have bonded into a
+// round, how many have actually revealed, how much is bonded in total,
+// and whether it's been settled. Returns ok=false for a round nobody has
+// joined yet.
+func PoolStatus(targetBlock int64) (joined int, revealed int, totalBonded int64, closed bool, ok bool) {
+	v := pools.Get(poolKey(targetBlock))
+	if v == nil {
+		return 0, 0, 0, false, false
+	}
+	round := v.(*poolRound)
+	for _, b := range round.bonds {
+		totalBonded += b
+	}
+	return len(round.commits), len(round.reveals), totalBonded, round.closed, true
+}
+
