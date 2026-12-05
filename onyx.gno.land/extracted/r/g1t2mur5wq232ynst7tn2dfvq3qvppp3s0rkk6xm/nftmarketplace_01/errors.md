@@ -1,0 +1,1 @@
+Realm query failed: package not found: gno.land/r/g1t2mur5wq232ynst7tn2dfvq3qvppp3s0rkk6xm/nftmarketplace_01
