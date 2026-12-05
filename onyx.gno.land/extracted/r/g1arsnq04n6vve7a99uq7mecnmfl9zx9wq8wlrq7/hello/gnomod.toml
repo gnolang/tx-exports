@@ -1,0 +1,4 @@
+# đường dẫn realm trên chain, dùng địa chỉ ví vì chưa có tên người dùng
+module = "gno.land/r/g1arsnq04n6vve7a99uq7mecnmfl9zx9wq8wlrq7/hello"
+# phiên bản ngôn ngữ Gno
+gno = "0.9"
