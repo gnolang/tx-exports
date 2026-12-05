@@ -1,0 +1,171 @@
+package raris
+
+import (
+	"chain"
+	"strings"
+)
+
+const (
+	maxCandidates            = 8
+	recommendationLife int64 = 3_600
+)
+
+type receipt struct {
+	strategy string
+	kind     string
+	report   report
+}
+
+type assessment struct {
+	id         string
+	rank       int64
+	risk       int64
+	confidence int64
+	score      int64
+	reason     string
+}
+
+type decision struct {
+	owner       address
+	signer      address
+	when        int64
+	budget      int64
+	spent       int64
+	choice      string
+	risk        int64
+	confidence  int64
+	receipts    []receipt
+	assessments []assessment
+}
+
+var nextRunID int64
+var runs = make(map[int64]*decision)
+var evidenceKinds = []string{"market", "risk", "liquidity", "diligence"}
+
+func candidateList(ids string) []assessment {
+	if len(ids) > maxCandidates*25 {
+		panic("too many candidates")
+	}
+	list := strings.Split(ids, ",")
+	if len(list) > maxCandidates {
+		panic("too many candidates")
+	}
+	result := make([]assessment, 0, len(list))
+	seen := make(map[string]bool)
+	for _, id := range list {
+		s := getStrategy(id)
+		if seen[id] || !s.enabled {
+			panic("duplicate or disabled candidate")
+		}
+		seen[id] = true
+		// Give more research priority to abnormally high advertised yields.
+		rank := s.yield
+		if rank > 1_500 {
+			rank += 1_500
+		}
+		row := assessment{id: id, rank: rank, risk: 100, reason: "not-allowlisted"}
+		i := len(result)
+		result = append(result, row)
+		for i > 0 && (result[i-1].rank < rank || result[i-1].rank == rank && result[i-1].id > id) {
+			result[i] = result[i-1]
+			i--
+		}
+		result[i] = row
+	}
+	return result
+}
+
+// RunResearch screens up to eight comma-separated strategy IDs. It pays for
+// usable evidence and stores a recommendation or abstention in the same tx.
+func RunResearch(cur realm, owner address, ids string, budget int64) int64 {
+	signer := noCoins(cur)
+	v := getVault(owner)
+	authorize(v, owner, signer)
+	if !validMoney(budget) || budget > v.limits.research {
+		panic("research run limit exceeded")
+	}
+	at := now()
+	if budget > available(v, at) {
+		panic("research budget exceeds treasury balance or daily limit")
+	}
+	d := &decision{owner: owner, signer: signer, when: at, budget: budget, assessments: candidateList(ids)}
+	// Screen the full shortlist before buying deeper evidence.
+	for i := range d.assessments {
+		row := &d.assessments[i]
+		if !v.allowed[row.id] {
+			continue
+		}
+		risk := buyEvidence(0, cur, v, d, row.id, "risk")
+		row.reason = "missing-risk"
+		if risk.revision == 0 {
+			continue
+		}
+		row.risk = risk.value
+		row.reason = "risk-screened"
+		if row.risk > v.limits.maxRisk {
+			row.reason = "risk-limit"
+		}
+	}
+
+	var best int64
+	for i := range d.assessments {
+		row := &d.assessments[i]
+		if row.reason != "risk-screened" {
+			continue
+		}
+		evaluate(0, cur, v, d, row, at)
+		if row.reason == "eligible" && (d.choice == "" || row.score > best) {
+			d.choice = row.id
+			d.risk = row.risk
+			d.confidence = row.confidence
+			best = row.score
+		}
+	}
+	nextRunID++
+	runs[nextRunID] = d
+	v.runIDs = append(v.runIDs, nextRunID)
+	chain.Emit("ResearchCompleted", "owner", string(owner), "run", number(nextRunID), "selected", d.choice,
+		"ugnot", number(d.spent), "risk", number(d.risk), "confidence", number(d.confidence))
+	return nextRunID
+}
+
+func evaluate(_ int, rlm realm, v *vault, d *decision, row *assessment, at int64) {
+	s := strategies[row.id]
+	if !currentQuote(s, at) {
+		row.reason = "stale-quote"
+		return
+	}
+	liquidity := buyEvidence(0, rlm, v, d, row.id, "liquidity")
+	diligence := buyEvidence(0, rlm, v, d, row.id, "diligence")
+	if liquidity.revision == 0 || diligence.revision == 0 {
+		row.reason = "missing-liquidity-or-diligence"
+		return
+	}
+	market := buyEvidence(0, rlm, v, d, row.id, "market")
+	// Scores from market, liquidity and diligence are favorable when high.
+	row.risk = (2*row.risk + (100 - liquidity.value) + (100 - diligence.value)) / 4
+	row.confidence = (liquidity.value*4 + diligence.value*4 + market.value*2) / 10
+	if row.risk > v.limits.maxRisk || row.confidence < v.limits.minConfidence {
+		row.reason = "policy-rejected"
+		return
+	}
+	y := s.yield
+	if y > 1_500 {
+		y = 1_500
+	}
+	row.score = y + 10*row.confidence - 20*row.risk
+	row.reason = "eligible"
+}
+
+func buyEvidence(_ int, rlm realm, v *vault, d *decision, id, kind string) report {
+	s := strategies[id]
+	r := s.reports[kind]
+	if r.revision == 0 || r.publisher != s.providers[kind] || r.expires < d.when || r.cost > d.budget-d.spent {
+		return report{}
+	}
+	debit(v, r.cost, d.when)
+	d.spent += r.cost
+	d.receipts = append(d.receipts, receipt{id, kind, r})
+	send(0, rlm, r.publisher, r.cost)
+	return r
+}
