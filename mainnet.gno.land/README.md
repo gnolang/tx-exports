@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-367053
+367641
 ```
 
 ## addpkgs
@@ -656,24 +656,24 @@
   33966 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
   31497 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14377 "gno.land/r/gnoland/wugnot"
-   9918 "gno.land/r/akkadia/beta/abt"
-   7067 "gno.land/r/gnoswap/staker"
-   6497 "gno.land/r/gnoswap/gov/staker"
+  14383 "gno.land/r/gnoland/wugnot"
+   9921 "gno.land/r/akkadia/beta/abt"
+   7072 "gno.land/r/gnoswap/staker"
+   6512 "gno.land/r/gnoswap/gov/staker"
    6459 "gno.land/r/gnoswap/launchpad"
-   6338 "gno.land/r/gnoswap/position"
-   5695 "gno.land/r/gnoswap/router"
-   5448 "gno.land/r/gnoswap/gns"
+   6339 "gno.land/r/gnoswap/position"
+   5697 "gno.land/r/gnoswap/router"
+   5452 "gno.land/r/gnoswap/gns"
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
-   5120 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
+   5145 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    3014 "gno.land/r/akkadia/beta/lotto"
-   1844 "gno.land/r/gnoswap/order/dca"
-   1511 "gno.land/r/gnoswap/gnft"
+   1864 "gno.land/r/gnoswap/order/dca"
+   1512 "gno.land/r/gnoswap/gnft"
    1251 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
-    893 "gno.land/r/gnoswap/emission"
+    896 "gno.land/r/gnoswap/emission"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
     351 "gno.land/r/nym-thegnomic001/gnomic"
