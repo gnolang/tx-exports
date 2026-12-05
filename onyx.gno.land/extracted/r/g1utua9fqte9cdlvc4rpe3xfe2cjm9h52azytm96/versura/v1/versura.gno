@@ -1,0 +1,413 @@
+// Package versura runs quadratic funding rounds for Gno public goods.
+//
+// Donors give small amounts to projects; a matching pool is split by how many
+// different people backed each project, not by how much money each gave. The
+// math lives in gno.land/p/g1utua9fqte9cdlvc4rpe3xfe2cjm9h52azytm96/versura/qf. Every number shown here is computed
+// from on-chain state, so anyone can recompute a round.
+//
+// Only ugnot is accepted. Funds are held by this realm until Distribute.
+package versura
+
+import (
+	"chain"
+	"chain/banker"
+	"chain/runtime"
+	"chain/runtime/unsafe"
+	"strconv"
+	"strings"
+
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/g1utua9fqte9cdlvc4rpe3xfe2cjm9h52azytm96/versura/qf"
+	"gno.land/r/sys/users"
+)
+
+const denom = "ugnot"
+
+// MaxProjects bounds Finalize and Render cost per round.
+const MaxProjects = 100
+
+// Text limits keep storage and Render cost bounded.
+const (
+	MaxNameLen        = 80
+	MaxDescLen        = 800
+	MaxProjectDescLen = 400
+	MaxLinkLen        = 200
+)
+
+type Status int
+
+const (
+	Open Status = iota
+	Finalized
+	Distributed
+)
+
+func (s Status) String() string {
+	switch s {
+	case Open:
+		return "Open"
+	case Finalized:
+		return "Finalized"
+	}
+	return "Distributed"
+}
+
+type Project struct {
+	ID          int
+	Name        string
+	Description string
+	Payout      address
+	Donors      *avl.Tree // donor address string -> running total (uint64, ugnot)
+	Donations   uint64    // D: sum of all donations
+	Score       uint64    // S: sum of isqrt(total * K^2) over donors
+	Match       uint64    // set at Finalize
+	Paid        bool
+}
+
+type Round struct {
+	ID            int
+	Name          string
+	Description   string // what this round funds, written by the organizer
+	Link          string // optional https:// link with more detail
+	Organizer     address
+	OrganizerName string // registered name of the organizer at creation
+	ToppedUp      uint64 // ugnot added to the pool after creation (TopUpPool)
+	Status        Status
+	EndHeight    int64
+	Pool         uint64
+	MinDonation  uint64
+	PerDonorCap  uint64
+	MaxMatchBps  uint64 // 0 = no cap
+	Demo         bool
+	Projects     *avl.Tree // zero-padded project id -> *Project
+	Donors       *avl.Tree // distinct donors in the round
+	TotalDonated uint64
+	Refund       uint64 // set at Finalize
+	RefundPaid   bool
+	Cursor       int // next project index to pay in Distribute
+}
+
+var (
+	rounds    = avl.NewTree() // zero-padded round id -> *Round
+	nextRound = 1
+)
+
+func key(i int) string {
+	s := strconv.Itoa(i)
+	for len(s) < 8 {
+		s = "0" + s
+	}
+	return s
+}
+
+func getRound(id int) *Round {
+	v := rounds.Get(key(id))
+	if v == nil {
+		panic("versura: round not found")
+	}
+	return v.(*Round)
+}
+
+func (r *Round) project(pid int) *Project {
+	v := r.Projects.Get(key(pid))
+	if v == nil {
+		panic("versura: project not found")
+	}
+	return v.(*Project)
+}
+
+func (r *Round) projectList() []*Project {
+	out := make([]*Project, 0, r.Projects.Size())
+	r.Projects.Iterate("", "", func(_ string, v any) bool {
+		out = append(out, v.(*Project))
+		return false
+	})
+	return out
+}
+
+// requireUser panics unless the caller is a plain user call with a name
+// registered in r/sys/users. It returns the caller's address.
+func requireUser(cur realm) address {
+	prev := cur.Previous()
+	if !prev.IsUserCall() {
+		panic("versura: only user calls (maketx call) are accepted")
+	}
+	caller := prev.Address()
+	if users.ResolveAddress(caller) == nil {
+		panic("versura: register a name in r/sys/users first")
+	}
+	return caller
+}
+
+// sentUgnot returns the ugnot attached to this call. Any other denom, or
+// more than one coin, is rejected.
+func sentUgnot() uint64 {
+	coins := unsafe.OriginSend()
+	if len(coins) == 0 {
+		return 0
+	}
+	if len(coins) != 1 || coins[0].Denom != denom {
+		panic("versura: only ugnot is accepted")
+	}
+	if coins[0].Amount < 0 {
+		panic("versura: negative amount")
+	}
+	return uint64(coins[0].Amount)
+}
+
+func pay(cur realm, to address, amount uint64) {
+	if amount == 0 {
+		return
+	}
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(cur.Address(), to, chain.Coins{chain.NewCoin(denom, int64(amount))})
+}
+
+// CreateRound opens a round. The ugnot sent with the call is the matching pool.
+// description says what the round funds; link is optional and must start with https://.
+// maxMatchBps caps one project's match as basis points of the pool (0 = no cap).
+func CreateRound(cur realm, name, description, link string, endHeight int64, minDonation, perDonorCap, maxMatchBps uint64, demo bool) int {
+	caller := requireUser(cur)
+	pool := sentUgnot()
+	if name == "" {
+		panic("versura: name required")
+	}
+	if len(name) > MaxNameLen {
+		panic("versura: name longer than " + strconv.Itoa(MaxNameLen) + " characters")
+	}
+	if len(description) > MaxDescLen {
+		panic("versura: description longer than " + strconv.Itoa(MaxDescLen) + " characters")
+	}
+	if link != "" && (len(link) > MaxLinkLen || !strings.HasPrefix(link, "https://")) {
+		panic("versura: link must start with https:// and be at most " + strconv.Itoa(MaxLinkLen) + " characters")
+	}
+	if pool == 0 {
+		panic("versura: send a matching pool in ugnot")
+	}
+	if endHeight <= runtime.ChainHeight() {
+		panic("versura: endHeight must be in the future")
+	}
+	if minDonation == 0 {
+		panic("versura: minDonation must be above 0")
+	}
+	if perDonorCap < minDonation {
+		panic("versura: perDonorCap below minDonation")
+	}
+	if maxMatchBps > 10000 {
+		panic("versura: maxMatchBps above 10000")
+	}
+	id := nextRound
+	nextRound++
+	r := &Round{
+		ID: id, Name: name, Description: description, Link: link, Organizer: caller,
+		OrganizerName: users.ResolveAddress(caller).Name(), Status: Open, EndHeight: endHeight,
+		Pool: pool, MinDonation: minDonation, PerDonorCap: perDonorCap,
+		MaxMatchBps: maxMatchBps, Demo: demo,
+		Projects: avl.NewTree(), Donors: avl.NewTree(),
+	}
+	rounds.Set(key(id), r)
+	chain.Emit("RoundCreated", "round", strconv.Itoa(id), "pool", strconv.FormatUint(pool, 10))
+	return id
+}
+
+// AddProject registers a project. Organizer only, while the round is open.
+func AddProject(cur realm, roundID int, name, description string, payout address) int {
+	caller := requireUser(cur)
+	r := getRound(roundID)
+	if caller != r.Organizer {
+		panic("versura: only the organizer can add projects")
+	}
+	if r.Status != Open || runtime.ChainHeight() >= r.EndHeight {
+		panic("versura: round is closed")
+	}
+	if name == "" {
+		panic("versura: project name required")
+	}
+	if len(name) > MaxNameLen || len(description) > MaxProjectDescLen {
+		panic("versura: project name or description too long")
+	}
+	if !payout.IsValid() {
+		panic("versura: invalid payout address")
+	}
+	if r.Projects.Size() >= MaxProjects {
+		panic("versura: too many projects")
+	}
+	pid := r.Projects.Size() + 1
+	r.Projects.Set(key(pid), &Project{
+		ID: pid, Name: name, Description: description, Payout: payout, Donors: avl.NewTree(),
+	})
+	chain.Emit("ProjectAdded", "round", strconv.Itoa(roundID), "project", strconv.Itoa(pid))
+	return pid
+}
+
+// TopUpPool adds the attached ugnot to an open round's matching pool, so sponsors can
+// grow a running round. Anyone with a registered name may sponsor. Whatever part of the
+// pool the matching does not allocate goes back to the organizer, as for any pool money.
+func TopUpPool(cur realm, roundID int) {
+	requireUser(cur)
+	r := getRound(roundID)
+	if r.Status != Open || runtime.ChainHeight() >= r.EndHeight {
+		panic("versura: round is closed")
+	}
+	amount := sentUgnot()
+	if amount == 0 {
+		panic("versura: send ugnot to top up")
+	}
+	if r.Pool+amount < r.Pool {
+		panic("versura: pool overflow")
+	}
+	r.Pool += amount
+	r.ToppedUp += amount
+	chain.Emit("PoolToppedUp", "round", strconv.Itoa(roundID), "amount", strconv.FormatUint(amount, 10))
+}
+
+// Donate adds the attached ugnot to the caller's total for a project.
+// All checks run before any state changes.
+func Donate(cur realm, roundID, projectID int) {
+	caller := requireUser(cur)
+	r := getRound(roundID)
+	if r.Status != Open || runtime.ChainHeight() >= r.EndHeight {
+		panic("versura: round is closed")
+	}
+	p := r.project(projectID)
+	amount := sentUgnot()
+	if amount == 0 {
+		panic("versura: send ugnot to donate")
+	}
+	if amount < r.MinDonation {
+		panic("versura: below minimum donation of " + strconv.FormatUint(r.MinDonation, 10) + " ugnot")
+	}
+	if caller == p.Payout {
+		panic("versura: a project's payout address cannot donate to it")
+	}
+	var before uint64
+	if v := p.Donors.Get(caller.String()); v != nil {
+		before = v.(uint64)
+	}
+	after := before + amount
+	if after < before || after > r.PerDonorCap {
+		panic("versura: over the per-donor cap of " + strconv.FormatUint(r.PerDonorCap, 10) + " ugnot for one project")
+	}
+	delta := qf.ScoreDelta(before, after)
+
+	// effects
+	p.Donors.Set(caller.String(), after)
+	p.Donations += amount
+	p.Score += delta
+	r.TotalDonated += amount
+	r.Donors.Set(caller.String(), true)
+	chain.Emit("Donated", "round", strconv.Itoa(roundID), "project", strconv.Itoa(projectID),
+		"amount", strconv.FormatUint(amount, 10))
+}
+
+// excesses returns each project's weight, in project order.
+func (r *Round) excesses() []uint64 {
+	ps := r.projectList()
+	out := make([]uint64, len(ps))
+	for i, p := range ps {
+		out[i] = qf.Excess(p.Score, p.Donations)
+	}
+	return out
+}
+
+// Finalize computes every project's match and freezes the round. Anyone can call it after endHeight.
+func Finalize(cur realm, roundID int) {
+	r := getRound(roundID)
+	if r.Status != Open {
+		panic("versura: round already finalized")
+	}
+	if runtime.ChainHeight() < r.EndHeight {
+		panic("versura: round has not ended")
+	}
+	matches, refund := qf.Allocate(r.Pool, r.excesses(), r.MaxMatchBps)
+	for i, p := range r.projectList() {
+		p.Match = matches[i]
+	}
+	r.Refund = refund
+	r.Status = Finalized
+	if r.Projects.Size() == 0 {
+		r.Status = Distributed
+	}
+	chain.Emit("Finalized", "round", strconv.Itoa(roundID), "refund", strconv.FormatUint(refund, 10))
+}
+
+// Distribute pays each project its donations plus match. batch limits how
+// many projects are paid in one call (0 = all remaining); call again to continue.
+func Distribute(cur realm, roundID int, batch int) {
+	r := getRound(roundID)
+	if r.Status != Finalized {
+		panic("versura: round is not awaiting distribution")
+	}
+	if batch < 0 {
+		panic("versura: negative batch")
+	}
+	ps := r.projectList()
+	end := len(ps)
+	if batch > 0 && r.Cursor+batch < end {
+		end = r.Cursor + batch
+	}
+	for i := r.Cursor; i < end; i++ {
+		p := ps[i]
+		if p.Paid {
+			continue
+		}
+		p.Paid = true // effects before interaction
+		r.Cursor = i + 1
+		pay(cur, p.Payout, p.Donations+p.Match)
+	}
+	r.Cursor = end
+	if r.Cursor >= len(ps) {
+		r.Status = Distributed
+		chain.Emit("Distributed", "round", strconv.Itoa(roundID))
+	}
+}
+
+// RefundRemainder returns the unallocated pool (cap excess and rounding dust)
+// to the organizer, after Distribute.
+func RefundRemainder(cur realm, roundID int) {
+	caller := requireUser(cur)
+	r := getRound(roundID)
+	if caller != r.Organizer {
+		panic("versura: only the organizer can claim the refund")
+	}
+	if r.Status != Distributed {
+		panic("versura: distribute first")
+	}
+	if r.RefundPaid {
+		panic("versura: refund already paid")
+	}
+	r.RefundPaid = true
+	pay(cur, r.Organizer, r.Refund)
+}
+
+// RoundInfo is a read-only summary of a round. Amounts are ugnot.
+func RoundInfo(roundID int) (status string, pool, totalDonated, refund uint64, donors, projects int) {
+	r := getRound(roundID)
+	return r.Status.String(), r.Pool, r.TotalDonated, r.Refund, r.Donors.Size(), r.Projects.Size()
+}
+
+// ProjectInfo is a read-only summary of a project. Before Finalize, match is
+// the current estimate; after, it is the final match. Amounts are ugnot.
+func ProjectInfo(roundID, projectID int) (donors int, donations, score, match uint64) {
+	r := getRound(roundID)
+	p := r.project(projectID)
+	m := p.Match
+	if r.Status == Open {
+		matches, _ := qf.Allocate(r.Pool, r.excesses(), r.MaxMatchBps)
+		m = matches[projectID-1]
+	}
+	return p.Donors.Size(), p.Donations, p.Score, m
+}
+
+// DonorTotal returns how much donor has given to a project in a round.
+func DonorTotal(roundID, projectID int, donor address) uint64 {
+	if v := getRound(roundID).project(projectID).Donors.Get(donor.String()); v != nil {
+		return v.(uint64)
+	}
+	return 0
+}
+
+// RoundCount returns how many rounds exist (ids run from 1 to RoundCount).
+func RoundCount() int {
+	return nextRound - 1
+}
