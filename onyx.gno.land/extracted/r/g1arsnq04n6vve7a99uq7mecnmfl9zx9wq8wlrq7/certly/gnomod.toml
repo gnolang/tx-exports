@@ -1,0 +1,4 @@
+# đường dẫn realm Certly trên chain, theo địa chỉ ví người deploy
+module = "gno.land/r/g1arsnq04n6vve7a99uq7mecnmfl9zx9wq8wlrq7/certly"
+# phiên bản ngôn ngữ Gno
+gno = "0.9"

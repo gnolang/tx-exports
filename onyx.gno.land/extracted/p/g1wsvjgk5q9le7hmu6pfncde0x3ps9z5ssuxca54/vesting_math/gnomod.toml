@@ -1,0 +1,4 @@
+module = "gno.land/p/g1wsvjgk5q9le7hmu6pfncde0x3ps9z5ssuxca54/vesting_math"
+
+[pkg]
+  name = "vesting_math"

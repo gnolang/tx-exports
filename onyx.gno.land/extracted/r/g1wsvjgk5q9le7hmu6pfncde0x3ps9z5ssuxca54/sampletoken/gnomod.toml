@@ -1,0 +1,4 @@
+module = "gno.land/r/g1wsvjgk5q9le7hmu6pfncde0x3ps9z5ssuxca54/sampletoken"
+
+[pkg]
+  name = "sampletoken"
