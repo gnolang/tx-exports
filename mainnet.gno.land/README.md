@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-372961
+373371
 ```
 
 ## addpkgs
@@ -376,6 +376,7 @@
       1 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/seafish"
       1 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
       1 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_reveal_bridge_v1"
+      1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/books/v2"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/budgets"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/crowdfund"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/fee_split/v2"
@@ -658,24 +659,24 @@
   33966 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
   31502 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14465 "gno.land/r/gnoland/wugnot"
-   9978 "gno.land/r/akkadia/beta/abt"
-   7099 "gno.land/r/gnoswap/staker"
-   6707 "gno.land/r/gnoswap/gov/staker"
-   6618 "gno.land/r/gnoswap/launchpad"
-   6359 "gno.land/r/gnoswap/position"
-   5752 "gno.land/r/gnoswap/router"
-   5517 "gno.land/r/gnoswap/gns"
+  14486 "gno.land/r/gnoland/wugnot"
+   9991 "gno.land/r/akkadia/beta/abt"
+   7103 "gno.land/r/gnoswap/staker"
+   6731 "gno.land/r/gnoswap/gov/staker"
+   6624 "gno.land/r/gnoswap/launchpad"
+   6365 "gno.land/r/gnoswap/position"
+   5769 "gno.land/r/gnoswap/router"
+   5537 "gno.land/r/gnoswap/gns"
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
-   5386 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
+   5410 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    3031 "gno.land/r/akkadia/beta/lotto"
-   2057 "gno.land/r/gnoswap/order/dca"
-   1520 "gno.land/r/gnoswap/gnft"
-   1261 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
+   2077 "gno.land/r/gnoswap/order/dca"
+   1521 "gno.land/r/gnoswap/gnft"
+   1262 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
-    933 "gno.land/r/gnoswap/emission"
+    937 "gno.land/r/gnoswap/emission"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
     358 "gno.land/r/nym-thegnomic001/gnomic"
