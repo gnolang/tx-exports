@@ -1,0 +1,22 @@
+// PKGPATH: gno.land/r/nym-leash001/test
+
+package test
+
+import (
+	"testing"
+
+	"gno.land/p/nt/testutils/v0"
+	leash "gno.land/r/nym-leash001/leash/v2"
+)
+
+func main(cur realm) {
+	alice := testutils.TestAddress("alice")
+	agent := testutils.TestAddress("agent")
+	testing.SetRealm(testing.NewUserRealm(alice))
+	leash.SetAllowance(cross(cur), agent, "ugnot", 1000, 3600, 0, 0, "")
+	testing.SetRealm(testing.NewUserRealm(agent))
+	leash.SetAllowance(cross(cur), agent, "ugnot", 1000, 3600, 0, 0, "")
+}
+
+// Error:
+// ErrAgentTaken: agent address belongs to another owner
