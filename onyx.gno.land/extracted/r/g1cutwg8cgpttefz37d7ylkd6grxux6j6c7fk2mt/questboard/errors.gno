@@ -1,0 +1,30 @@
+package questboard
+
+import "errors"
+
+var (
+	ErrUserCallOnly      = errors.New("questboard: call this function directly with gnokey maketx call or a wallet")
+	ErrOnlyUgnot         = errors.New("questboard: only ugnot is accepted")
+	ErrRewardTooSmall    = errors.New("questboard: send at least 0.1 GNOT (100000ugnot) as the reward")
+	ErrFundingTooSmall   = errors.New("questboard: send at least 0.01 GNOT (10000ugnot) to back a quest")
+	ErrNothingToFund     = errors.New("questboard: nothing was sent")
+	ErrEmptyTitle        = errors.New("questboard: title is required")
+	ErrTitleTooLong      = errors.New("questboard: title is too long (max 80 bytes)")
+	ErrDetailsTooLong    = errors.New("questboard: details are too long (max 2000 bytes)")
+	ErrInvalidDays       = errors.New("questboard: days must be between 1 and 90")
+	ErrQuestNotFound     = errors.New("questboard: quest not found")
+	ErrQuestClosed       = errors.New("questboard: quest is no longer accepting this action")
+	ErrDeadlinePassed    = errors.New("questboard: the quest deadline has passed")
+	ErrPatronOnly        = errors.New("questboard: only the patron who posted the quest can do this")
+	ErrPatronCannotEnter = errors.New("questboard: the patron cannot submit to their own quest")
+	ErrEmptyProof        = errors.New("questboard: a proof link is required")
+	ErrProofTooLong      = errors.New("questboard: proof link is too long (max 300 bytes)")
+	ErrInvalidProof      = errors.New("questboard: proof must be an http(s) link")
+	ErrNoteTooLong       = errors.New("questboard: note is too long (max 280 bytes)")
+	ErrTooManyEntries    = errors.New("questboard: this quest has reached its entry limit")
+	ErrTooManyBackers    = errors.New("questboard: this quest has reached its backer limit")
+	ErrNoSuchEntry       = errors.New("questboard: that address has not submitted to this quest")
+	ErrAwardWindowOver   = errors.New("questboard: the award window is over, the quest can only be refunded")
+	ErrHasEntries        = errors.New("questboard: cannot cancel a quest that already has entries")
+	ErrNotRefundable     = errors.New("questboard: quest is not refundable yet")
+)
