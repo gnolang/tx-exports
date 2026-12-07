@@ -1,0 +1,2 @@
+module = "gno.land/r/unsafecheck"
+gno = "0.9"
