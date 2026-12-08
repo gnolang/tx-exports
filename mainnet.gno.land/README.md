@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-377300
+377743
 ```
 
 ## addpkgs
@@ -668,24 +668,24 @@
   33966 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
   31511 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14551 "gno.land/r/gnoland/wugnot"
-  10045 "gno.land/r/akkadia/beta/abt"
+  14554 "gno.land/r/gnoland/wugnot"
+  10052 "gno.land/r/akkadia/beta/abt"
    7139 "gno.land/r/gnoswap/staker"
-   6875 "gno.land/r/gnoswap/gov/staker"
-   6645 "gno.land/r/gnoswap/launchpad"
+   6925 "gno.land/r/gnoswap/gov/staker"
+   6685 "gno.land/r/gnoswap/launchpad"
    6399 "gno.land/r/gnoswap/position"
-   5809 "gno.land/r/gnoswap/router"
-   5579 "gno.land/r/gnoswap/gns"
+   5815 "gno.land/r/gnoswap/router"
+   5586 "gno.land/r/gnoswap/gns"
    5521 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
-   3031 "gno.land/r/akkadia/beta/lotto"
-   2189 "gno.land/r/gnoswap/order/dca"
+   3046 "gno.land/r/akkadia/beta/lotto"
+   2205 "gno.land/r/gnoswap/order/dca"
    1527 "gno.land/r/gnoswap/gnft"
-   1266 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
+   1267 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
-    963 "gno.land/r/gnoswap/emission"
+    972 "gno.land/r/gnoswap/emission"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
     360 "gno.land/r/nym-thegnomic001/gnomic"
@@ -697,7 +697,7 @@
     167 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble2"
     167 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_reveal_bridge_v1"
     148 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble"
-    141 "gno.land/r/sys/namereg/v0"
+    142 "gno.land/r/sys/namereg/v0"
     138 "gno.land/r/gnoland/blog"
     129 "gno.land/r/gnoswap/gov/governance"
     123 "gno.land/r/sys/users"
