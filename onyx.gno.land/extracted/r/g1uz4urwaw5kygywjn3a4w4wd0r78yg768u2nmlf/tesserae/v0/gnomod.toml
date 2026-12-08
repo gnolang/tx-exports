@@ -1,0 +1,10 @@
+# private = true lets the original creator redeploy this realm at the same
+# path. During a hackathon that is worth more than importability: every
+# package-level variable is wiped on redeploy, so iterate freely, then
+# publish a public v1 only if another project needs to import the realm.
+# It does not hide anything: the source stays visible on gnoweb, and the
+# transactions that deployed it stay public. The importable part of
+# Tesserae is the package, and that one is public.
+module = "gno.land/r/g1uz4urwaw5kygywjn3a4w4wd0r78yg768u2nmlf/tesserae/v0"
+gno     = "0.9"
+private = true

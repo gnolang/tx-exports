@@ -1,0 +1,4 @@
+# Version lives in the module path, never in a directory name.
+# On testnet the namespace is your address. See docs/DEPLOY.md, Step 1.
+module = "gno.land/p/g1uz4urwaw5kygywjn3a4w4wd0r78yg768u2nmlf/tesserae/core/v0"
+gno    = "0.9"
