@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-377743
+378242
 ```
 
 ## addpkgs
@@ -666,29 +666,29 @@
 ## top realm calls
 ```
   33966 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
-  31511 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
+  31515 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14554 "gno.land/r/gnoland/wugnot"
-  10052 "gno.land/r/akkadia/beta/abt"
-   7139 "gno.land/r/gnoswap/staker"
-   6925 "gno.land/r/gnoswap/gov/staker"
-   6685 "gno.land/r/gnoswap/launchpad"
-   6399 "gno.land/r/gnoswap/position"
-   5815 "gno.land/r/gnoswap/router"
+  14560 "gno.land/r/gnoland/wugnot"
+  10054 "gno.land/r/akkadia/beta/abt"
+   7140 "gno.land/r/gnoswap/staker"
+   6929 "gno.land/r/gnoswap/gov/staker"
+   6700 "gno.land/r/gnoswap/launchpad"
+   6400 "gno.land/r/gnoswap/position"
+   5819 "gno.land/r/gnoswap/router"
    5586 "gno.land/r/gnoswap/gns"
    5521 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    3046 "gno.land/r/akkadia/beta/lotto"
-   2205 "gno.land/r/gnoswap/order/dca"
-   1527 "gno.land/r/gnoswap/gnft"
-   1267 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
+   2221 "gno.land/r/gnoswap/order/dca"
+   1528 "gno.land/r/gnoswap/gnft"
+   1269 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
-    972 "gno.land/r/gnoswap/emission"
+    973 "gno.land/r/gnoswap/emission"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
-    360 "gno.land/r/nym-thegnomic001/gnomic"
+    361 "gno.land/r/nym-thegnomic001/gnomic"
     330 "gno.land/r/akkadia/beta/user"
     247 "gno.land/r/g1ecsuj0q572jr0dhu29q9njtnmw03hyu7tyyvv6/kourt"
     215 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/perk2"
