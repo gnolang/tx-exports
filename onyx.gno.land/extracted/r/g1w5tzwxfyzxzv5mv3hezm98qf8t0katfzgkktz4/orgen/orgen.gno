@@ -1,0 +1,285 @@
+// Package orgen is one hero played by everyone on Gno.land.
+//
+// Every round the Lantern House votes on the hero's next move, one vote per
+// address. When the round's time is up, the next call rolls dice anyone can
+// re-check, the hero lives with the result, and a new round opens. When the
+// hero dies the run goes into the Hall of the Fallen with every hand that
+// played it.
+//
+// Players forge new encounters from fixed parts (no free text), and the
+// house's loyalty becomes the hero's luck: the Omen.
+package orgen
+
+import (
+	"chain"
+	"strconv"
+	"time"
+
+	"gno.land/p/g1vxj6zck2q3ptaehjpyy55saqht2a05xk0wdmm5/roundvote/v0"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/nt/ownable/v0"
+)
+
+// ownerAddr deploys and administers the realm. The deploy script replaces
+// this development address with the real one.
+const ownerAddr address = "g1w5tzwxfyzxzv5mv3hezm98qf8t0katfzgkktz4"
+
+// The realm's own path, for links and for agents.
+const (
+	pkgPath = "gno.land/r/g1w5tzwxfyzxzv5mv3hezm98qf8t0katfzgkktz4/orgen"
+	webPath = "/r/g1w5tzwxfyzxzv5mv3hezm98qf8t0katfzgkktz4/orgen"
+)
+
+// Game rules.
+const (
+	MaxHP              = 20
+	MaxItems           = 6
+	MaxItemBonus       = 3
+	DefaultRoundLength = int64(3600) // seconds
+	MinRoundLength     = int64(60)
+	MaxRoundLength     = int64(86400)
+	ForgeCapPerDay     = 20
+	OmenMinHands       = 3  // fewer hands than this yesterday: no omen
+	OmenGoodPercent    = 50 // returning share for a good omen
+	OmenIllPercent     = 20 // below this share: ill omen
+	secondsPerDay      = int64(86400)
+)
+
+// Error messages. Realms panic on bad input; these strings are what the
+// caller sees.
+const (
+	errPaused      = "orgen: the Lantern House is closed for a moment (paused by the keeper)"
+	errNotUserCall = "orgen: only a direct call from a wallet counts (no scripts, no contracts)"
+	errSpoofed     = "orgen: spoofed realm"
+	errNotOwner    = "orgen: only the keeper can do that"
+)
+
+var (
+	owner  = ownable.NewWithAddress(ownerAddr)
+	paused bool
+
+	roundLength = DefaultRoundLength
+
+	// The hero and their runs.
+	hero  *heroState
+	runID int
+	runs  = avl.NewTree() // pad(runID) -> *runState
+
+	// The current round.
+	roundID  int
+	round    *roundvote.Round
+	roundEnc int             // encounter id
+	rounds   = avl.NewTree() // pad(roundID) -> *roundvote.Round, kept so past ballots stay readable
+
+	// The story so far: pad(roundID) -> *Entry.
+	chronicle = avl.NewTree()
+
+	// The deck: pad(encounterID) -> *Encounter, and ids per band.
+	encounters = avl.NewTree()
+	encSeq     int
+	bandDeck   = [][]int{{}, {}, {}}
+
+	// Every address that ever played: address -> *handState.
+	hands = avl.NewTree()
+
+	// Lifetime counters for :stats.
+	totalVotes      int
+	deepestDepth    int
+	deepestHero     string
+	forgedInDeck    int
+	forgeProposals  int
+	roundsWithVotes int
+)
+
+func init() {
+	setup(time.Now().Unix())
+}
+
+// setup loads the base deck, rolls the first hero and opens round 1.
+func setup(now int64) {
+	for _, e := range baseEncounters() {
+		addEncounter(e)
+	}
+	curDay = now / secondsPerDay
+	seed := seedFor("genesis", strconv.FormatInt(now, 10))
+	birth(seed, 0)
+	openRound(now, seed)
+}
+
+// ── Player actions ───────────────────────────────────────────────────────
+
+// Vote casts the caller's vote for choice (0-based) in the given round.
+// One vote per address per round. If the previous round's time is up, this
+// call resolves it first; a vote for a round that has closed is refused.
+func Vote(cur realm, roundNumber int, choice int) {
+	caller := guardPlayer(cur)
+	now := time.Now().Unix()
+	catchUp(now)
+	if roundNumber != roundID {
+		panic("orgen: round " + strconv.Itoa(roundNumber) + " is closed; the current round is " + strconv.Itoa(roundID))
+	}
+	if !round.Open(now) {
+		panic("orgen: round " + strconv.Itoa(roundID) + " has ended; roll the dice with Advance first")
+	}
+	enc := mustEncounter(roundEnc)
+	if choice < 0 || choice >= len(enc.Choices) {
+		panic("orgen: choice must be between 0 and " + strconv.Itoa(len(enc.Choices)-1))
+	}
+	if err := round.Vote(caller, choice, now); err != nil {
+		if err == roundvote.ErrAlreadyVoted {
+			panic("orgen: you already voted this round")
+		}
+		panic("orgen: " + err.Error())
+	}
+	h := touch(caller)
+	h.Votes++
+	if hero.Depth > h.Deepest {
+		h.Deepest = hero.Depth
+	}
+	if h.LastRun != runID {
+		h.LastRun = runID
+		h.Runs++
+	}
+	r := currentRun()
+	n, _ := r.voters.Get(caller.String()).(int)
+	r.voters.Set(caller.String(), n+1)
+	totalVotes++
+
+	chain.Emit("Voted",
+		"round", strconv.Itoa(roundID),
+		"choice", strconv.Itoa(choice),
+		"voter", caller.String(),
+	)
+}
+
+// Advance resolves the current round if its time is up, and rolls the day
+// over if a new day has started. Anyone may call it; it does nothing when
+// there is nothing to do.
+func Advance(cur realm) {
+	guardPlayer(cur)
+	catchUp(time.Now().Unix())
+}
+
+// ── Keeper (owner) actions ───────────────────────────────────────────────
+// The keeper can tune pacing and add content. The keeper cannot vote twice,
+// change votes or rolls, or rewrite the chronicle.
+
+// SetRoundLength sets how long rounds last, in seconds (60 to 86400). If
+// nobody has voted in the current round yet, it takes the new length now.
+// Judge mode uses short rounds so judges can watch rounds resolve.
+func SetRoundLength(cur realm, seconds int64) {
+	guardOwner(cur)
+	if seconds < MinRoundLength || seconds > MaxRoundLength {
+		panic("orgen: round length must be between 60 and 86400 seconds")
+	}
+	roundLength = seconds
+	// An empty round takes the new length at once, so turning on judge mode
+	// does not leave everyone waiting out a long round. A round with votes
+	// keeps its deadline: nobody's vote is moved.
+	now := time.Now().Unix()
+	if round.Total() == 0 && round.Open(now) && round.Deadline() > now+seconds {
+		round = roundvote.MustNew(round.Choices(), now, now+seconds)
+		rounds.Set(pad(roundID), round)
+	}
+	chain.Emit("RoundLengthSet", "seconds", strconv.FormatInt(seconds, 10))
+}
+
+// SetPaused stops (true) or resumes (false) all player actions.
+func SetPaused(cur realm, p bool) {
+	guardOwner(cur)
+	paused = p
+	chain.Emit("Paused", "paused", strconv.FormatBool(p))
+}
+
+// AddEncounter adds an official encounter to the deck from forge parts,
+// without a vote. It is how content packs ship without a redeploy.
+func AddEncounter(cur realm, foe, band, reward, risk int) {
+	guardOwner(cur)
+	validateParts(foe, band, reward, risk)
+	e := buildForged(foe, band, reward, risk, "", 0)
+	id := addEncounter(e)
+	chain.Emit("EncounterAdded", "id", strconv.Itoa(id))
+}
+
+// TransferOwnership hands the keeper role to another address.
+func TransferOwnership(cur realm, newOwner address) {
+	guardOwner(cur)
+	if err := owner.TransferOwnership(0, cur, newOwner); err != nil {
+		panic("orgen: " + err.Error())
+	}
+}
+
+// ── Guards ───────────────────────────────────────────────────────────────
+
+// guardPlayer requires a direct wallet call. A script (maketx run) or a
+// contract could otherwise resolve a round, look at the result and revert
+// the whole transaction until the dice suit it.
+func guardPlayer(cur realm) address {
+	if !cur.IsCurrent() {
+		panic(errSpoofed)
+	}
+	if paused {
+		panic(errPaused)
+	}
+	prev := cur.Previous()
+	if !prev.IsUserCall() {
+		panic(errNotUserCall)
+	}
+	return prev.Address()
+}
+
+func guardOwner(cur realm) {
+	if !cur.IsCurrent() {
+		panic(errSpoofed)
+	}
+	if !owner.OwnedBy(cur.Previous().Address()) {
+		panic(errNotOwner)
+	}
+}
+
+// ── Small helpers ────────────────────────────────────────────────────────
+
+func pad(n int) string {
+	s := strconv.Itoa(n)
+	for len(s) < 10 {
+		s = "0" + s
+	}
+	return s
+}
+
+func addEncounter(e Encounter) int {
+	encSeq++
+	e.ID = encSeq
+	enc := e
+	encounters.Set(pad(e.ID), &enc)
+	bandDeck[e.Band] = append(bandDeck[e.Band], e.ID)
+	return e.ID
+}
+
+func mustEncounter(id int) *Encounter {
+	v := encounters.Get(pad(id))
+	if v == nil {
+		panic("orgen: unknown encounter " + strconv.Itoa(id))
+	}
+	return v.(*Encounter)
+}
+
+func currentRun() *runState {
+	return runs.Get(pad(runID)).(*runState)
+}
+
+func getRun(id int) *runState {
+	v := runs.Get(pad(id))
+	if v == nil {
+		return nil
+	}
+	return v.(*runState)
+}
+
+func getHand(addr address) *handState {
+	v := hands.Get(addr.String())
+	if v == nil {
+		return nil
+	}
+	return v.(*handState)
+}
