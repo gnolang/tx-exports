@@ -1,0 +1,37 @@
+package chapter
+
+// Panic messages are part of the public API: tests assert on them and the
+// README lists them. Keep them short and specific.
+const (
+	ErrNotCurrent       = "realm handle is not the live caller"
+	ErrOnlyUsers        = "only a user account can do this"
+	ErrOrgExists        = "organisation already exists"
+	ErrOrgNotFound      = "organisation not found"
+	ErrElectionNotFound = "election not found"
+	ErrNotOfficer       = "only the officer can do this"
+	ErrQuorum           = "quorum must be between 1 and 100000"
+	ErrRollLocked       = "roll can only change before nomination starts"
+	ErrBadAddress       = "invalid address"
+	ErrOfficerOnRoll    = "officer cannot be on the roll"
+	ErrAlreadyOnRoll    = "address is already on the roll"
+	ErrNotOnRoll        = "not on the roll"
+	ErrTooManyAddresses = "too many addresses in one call"
+	ErrNoAddresses      = "no addresses given"
+	ErrNominationClosed = "nomination is not open"
+	ErrAlreadyNominated = "already nominated"
+	ErrNotCandidate     = "not a candidate"
+	ErrAttestClosed     = "roll attestation is not open"
+	ErrRollHashMismatch = "roll hash does not match"
+	ErrAlreadyAttested  = "already attested"
+	ErrVotingClosed     = "voting is not open"
+	ErrBadCommitment    = "commitment must be 64 lowercase hex characters"
+	ErrRevealClosed     = "reveal is not open"
+	ErrNoSealedVote     = "no sealed vote to open"
+	ErrAlreadyRevealed  = "vote already opened"
+	ErrRevealMismatch   = "vote does not match the sealed hash"
+	ErrCertifyTooEarly  = "result cannot be certified before the reveal deadline"
+	ErrAlreadyCertified = "result already certified"
+	ErrCancelled        = "election was cancelled"
+	ErrCancelTooLate    = "cancel is only possible before voting opens"
+	ErrFreezeTooEarly   = "roll cannot be frozen before nomination starts"
+)

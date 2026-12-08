@@ -1,0 +1,406 @@
+package chapter
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"chain/runtime/unsafe"
+
+	"gno.land/p/nt/markdown/sanitize/v0"
+	"gno.land/p/nt/ufmt/v0"
+
+	el "gno.land/p/g1knxnvg0h96mzt62n3j75tmja2gx0njj04ua4mp/electionlogic"
+)
+
+// basePath is the gnoweb path of this realm, for example
+// "/r/g1.../chapter". Computed once at deploy time.
+var basePath = strings.TrimPrefix(unsafe.CurrentRealm().PkgPath(), "gno.land")
+
+// Render routes:
+//
+//	""                         organisation list and how it works
+//	"about"                    limits and trust model
+//	"org/<slug>"               organisation page
+//	"org/<slug>/e/<id>"        election card
+//	"org/<slug>/e/<id>/roll"   full voter roll
+//	"org/<slug>/e/<id>/ballots" opened ballots
+//	"org/<slug>/office/<slug>" office holder and past terms
+//
+// Unknown paths return a short page, never a panic.
+func Render(path string) string {
+	if i := strings.Index(path, "?"); i >= 0 {
+		path = path[:i]
+	}
+	path = strings.Trim(path, "/")
+	if path == "" {
+		return renderHome()
+	}
+	if path == "about" {
+		return renderAbout()
+	}
+	parts := strings.Split(path, "/")
+	if parts[0] != "org" || len(parts) < 2 {
+		return renderNotFound()
+	}
+	slug := parts[1]
+	switch {
+	case len(parts) == 2:
+		return renderOrg(slug)
+	case len(parts) == 4 && parts[2] == "e":
+		return renderElection(slug, parts[3])
+	case len(parts) == 5 && parts[2] == "e" && parts[4] == "roll":
+		return renderRoll(slug, parts[3])
+	case len(parts) == 5 && parts[2] == "e" && parts[4] == "ballots":
+		return renderBallots(slug, parts[3])
+	case len(parts) == 4 && parts[2] == "office":
+		return renderOffice(slug, parts[3])
+	}
+	return renderNotFound()
+}
+
+func link(label, subpath string) string {
+	if subpath == "" {
+		return "[" + label + "](" + basePath + ")"
+	}
+	return "[" + label + "](" + basePath + ":" + subpath + ")"
+}
+
+func orgPath(slug string) string { return "org/" + slug }
+
+func electionPath(slug, id string) string { return "org/" + slug + "/e/" + id }
+
+func fmtTime(t int64) string {
+	return time.Unix(t, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+}
+
+func code(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return "`" + s + "`"
+}
+
+func renderHome() string {
+	var b strings.Builder
+	b.WriteString("# Chapter\n\n")
+	b.WriteString("Elections for small organisations, with every rule enforced by this realm and every step public.\n\n")
+	b.WriteString("## How it works\n\n")
+	b.WriteString("1. An officer creates an election with a fixed timetable and a voter roll.\n")
+	b.WriteString("2. When nomination opens, the roll is frozen and its hash is fixed. Voters on the roll can stand as candidates. Candidates can attest that they checked the roll.\n")
+	b.WriteString("3. During voting, each voter seals a vote: a hash of their choice and a secret salt.\n")
+	b.WriteString("4. During reveal, each voter opens the vote by sending the choice and the salt. Only opened votes count.\n")
+	b.WriteString("5. After the reveal deadline anyone can certify the result. An elected winner becomes the office holder, which other realms can read.\n\n")
+	b.WriteString("Votes are public after they are opened. This is not a secret ballot. Read " + link("limits and trust model", "about") + ".\n\n")
+	b.WriteString("## Organisations\n\n")
+	if orgs.Size() == 0 {
+		b.WriteString("No organisations yet.\n")
+		return b.String()
+	}
+	b.WriteString("| Organisation | Slug | Elections |\n|---|---|---|\n")
+	orgs.Iterate("", "", func(key string, v any) bool {
+		o := v.(*org)
+		b.WriteString("| " + link(sanitize.TableCell(o.name), orgPath(o.slug)) + " | " + code(o.slug) + " | " + strconv.Itoa(o.elections.Size()) + " |\n")
+		return false
+	})
+	return b.String()
+}
+
+func renderAbout() string {
+	var b strings.Builder
+	b.WriteString("# Limits and trust model\n\n")
+	b.WriteString(link("Home", "") + "\n\n")
+	b.WriteString("## What this realm enforces\n\n")
+	b.WriteString("- The timetable is fixed when the election is created. No function can change it.\n")
+	b.WriteString("- The roll can change only before nomination starts. After that it is frozen and its hash is public.\n")
+	b.WriteString("- Only voters on the roll can stand, seal and open votes, and each can open one vote.\n")
+	b.WriteString("- A vote counts only if the opened choice and salt match the sealed hash.\n")
+	b.WriteString("- Anyone can certify after the reveal deadline. The result is computed here, not announced by a person.\n")
+	b.WriteString("- The officer cannot be on the roll, stand, or vote in their own election.\n\n")
+	b.WriteString("## What it cannot fix\n\n")
+	b.WriteString("- Not a secret ballot. Votes are public after they are opened and tied to addresses. Vote buying and coercion remain possible.\n")
+	b.WriteString("- The roll is only as honest as the officer. Chapter makes the officer's actions public. It cannot decide who should be on the roll.\n")
+	b.WriteString("- Opened votes show a running tally, so voters can see partial results and may choose not to open their vote.\n")
+	b.WriteString("- Block time is approximate. Windows are only as precise as block time.\n")
+	b.WriteString("- Anyone with access to a voter's key can vote as that voter.\n")
+	b.WriteString("- Testnet demo only. The testnet may reset. Do not run official elections on it.\n")
+	return b.String()
+}
+
+func renderNotFound() string {
+	return "# Page not found\n\nThis page does not exist. Go to " + link("the home page", "") + ".\n"
+}
+
+func renderOrg(slug string) string {
+	o, ok := getOrg(slug)
+	if !ok {
+		return "# Organisation not found\n\nNo organisation uses that slug. Go to " + link("the home page", "") + ".\n"
+	}
+	now := time.Now().Unix()
+	var b strings.Builder
+	b.WriteString("# " + sanitize.InlineText(o.name) + "\n\n")
+	b.WriteString(link("Home", "") + "\n\n")
+	b.WriteString("- Slug: " + code(o.slug) + "\n")
+	b.WriteString("- Officer: " + code(o.founder.String()) + "\n")
+	b.WriteString("- Created: " + fmtTime(o.createdAt) + "\n\n")
+
+	b.WriteString("## Offices\n\n")
+	if o.offices.Size() == 0 {
+		b.WriteString("No offices yet.\n\n")
+	} else {
+		b.WriteString("| Office | Current holder |\n|---|---|\n")
+		o.offices.Iterate("", "", func(key string, v any) bool {
+			off := v.(*office)
+			holder := "none yet"
+			if len(off.terms) > 0 {
+				holder = code(off.terms[len(off.terms)-1].holder.String())
+			}
+			b.WriteString("| " + link(off.name, orgPath(slug)+"/office/"+off.name) + " | " + holder + " |\n")
+			return false
+		})
+		b.WriteString("\n")
+	}
+
+	b.WriteString("## Elections\n\n")
+	if o.elections.Size() == 0 {
+		b.WriteString("No elections yet.\n")
+		return b.String()
+	}
+	b.WriteString("| Election | Office | Phase | Voting opens |\n|---|---|---|---|\n")
+	o.elections.ReverseIterate("", "", func(key string, v any) bool {
+		e := v.(*election)
+		b.WriteString("| " + link("Election "+e.id, electionPath(slug, e.id)) + " | " + e.office + " | " + phaseOf(e, now).String() + " | " + fmtTime(e.tt.VotingStart) + " |\n")
+		return false
+	})
+	return b.String()
+}
+
+// phaseAdvice is one sentence telling a reader what can happen now.
+func phaseAdvice(e *election, ph el.Phase) string {
+	switch ph {
+	case el.PhaseDraft:
+		return "The officer is preparing the roll. Check that your address is on it before nomination opens."
+	case el.PhaseNomination:
+		return "If you are on the roll and want to stand, nominate yourself now. The roll is frozen."
+	case el.PhaseGap:
+		return "Nomination is closed. Candidates can attest the roll hash. Voting opens soon."
+	case el.PhaseVoting:
+		return "Seal your vote now. Keep your salt: you need it to open your vote later."
+	case el.PhaseReveal:
+		return "Open your vote now with the same candidate and salt. A sealed vote that is not opened is not counted."
+	case el.PhaseClosed:
+		return "The reveal deadline has passed. Anyone can certify the result now."
+	case el.PhaseCertified:
+		return "The result is certified and final."
+	case el.PhaseCancelled:
+		return "This election was cancelled by the officer. Nothing more can happen."
+	}
+	return ""
+}
+
+func renderElection(slug, id string) string {
+	o, ok := getOrg(slug)
+	if !ok {
+		return renderOrg(slug)
+	}
+	e, ok := getElection(slug, id)
+	if !ok {
+		return "# Election not found\n\n" + link("Back to "+sanitize.InlineText(o.name), orgPath(slug)) + "\n"
+	}
+	now := time.Now().Unix()
+	ph := phaseOf(e, now)
+	ep := electionPath(slug, id)
+
+	var b strings.Builder
+	b.WriteString("# " + sanitize.InlineText(o.name) + ": election " + e.id + " for " + e.office + "\n\n")
+	b.WriteString(link("Home", "") + " / " + link(sanitize.InlineText(o.name), orgPath(slug)) + " / Election " + e.id + "\n\n")
+	b.WriteString("**Phase: " + ph.String() + ".** " + phaseAdvice(e, ph) + "\n\n")
+	if e.cancelled {
+		b.WriteString("> Cancelled on " + fmtTime(e.cancelledAt) + ". Reason: " + sanitize.InlineText(e.cancelReason) + "\n\n")
+	}
+
+	b.WriteString("## Timetable\n\n")
+	b.WriteString("Fixed at creation. It cannot be changed.\n\n")
+	b.WriteString("| Step | Opens | Closes |\n|---|---|---|\n")
+	b.WriteString("| Nomination | " + fmtTime(e.tt.NominationStart) + " | " + fmtTime(e.tt.NominationEnd) + " |\n")
+	b.WriteString("| Seal your vote (commit) | " + fmtTime(e.tt.VotingStart) + " | " + fmtTime(e.tt.VotingEnd) + " |\n")
+	b.WriteString("| Open your vote (reveal) | " + fmtTime(e.tt.VotingEnd) + " | " + fmtTime(e.tt.RevealEnd) + " |\n\n")
+	b.WriteString("- Officer: " + code(e.officer.String()) + "\n")
+	b.WriteString("- Quorum (opened votes needed): " + strconv.Itoa(e.quorum) + "\n\n")
+
+	b.WriteString("## Voter roll\n\n")
+	rh := currentRollHash(e, now)
+	b.WriteString("- Voters on the roll: " + strconv.Itoa(e.roll.Size()) + " (" + link("see the roll", ep+"/roll") + ")\n")
+	switch {
+	case e.rollFrozen:
+		b.WriteString("- Roll hash (frozen): " + code(rh) + "\n")
+	case e.cancelled:
+		b.WriteString("- Roll hash: not stored, the election was cancelled\n")
+	case rh != "":
+		b.WriteString("- Roll hash (fixed, stored on the next action): " + code(rh) + "\n")
+	default:
+		b.WriteString("- Roll hash: fixed when nomination opens\n")
+	}
+	attested := 0
+	e.candidates.Iterate("", "", func(_ string, v any) bool {
+		if v.(*candidate).attested {
+			attested++
+		}
+		return false
+	})
+	b.WriteString("- " + strconv.Itoa(attested) + " of " + strconv.Itoa(e.candidates.Size()) + " candidates have attested the roll hash\n\n")
+
+	b.WriteString("## Candidates\n\n")
+	if e.candidates.Size() == 0 {
+		b.WriteString("No candidates yet.\n\n")
+	} else {
+		showVotes := ph == el.PhaseReveal || ph == el.PhaseClosed || ph == el.PhaseCertified
+		if showVotes {
+			b.WriteString("| Candidate | Statement | Attested roll | Opened votes |\n|---|---|---|---|\n")
+		} else {
+			b.WriteString("| Candidate | Statement | Attested roll |\n|---|---|---|\n")
+		}
+		e.candidates.Iterate("", "", func(key string, v any) bool {
+			c := v.(*candidate)
+			att := "no"
+			if c.attested {
+				att = "yes"
+			}
+			row := "| " + code(c.addr.String()) + " | " + sanitize.TableCell(c.statement) + " | " + att
+			if showVotes {
+				n := e.counts.Get(key).(int)
+				row += " | " + strconv.Itoa(n)
+			}
+			b.WriteString(row + " |\n")
+			return false
+		})
+		b.WriteString("\n")
+	}
+
+	b.WriteString("## Ballots\n\n")
+	b.WriteString("| Sealed | Opened | Not opened |\n|---|---|---|\n")
+	sealed := e.sealed
+	opened := e.opened
+	b.WriteString("| " + strconv.Itoa(sealed) + " | " + strconv.Itoa(opened) + " | " + strconv.Itoa(sealed-opened) + " |\n\n")
+	b.WriteString("Only opened votes are counted. Opened votes are public: " + link("see opened ballots", ep+"/ballots") + ".\n\n")
+
+	b.WriteString("## Result\n\n")
+	b.WriteString(renderResult(e, ph))
+
+	b.WriteString("\n## How to verify\n\n")
+	b.WriteString("- The roll hash is sha256 of `chapter/roll/v1`, a newline, and the sorted roll addresses joined by newlines, in lowercase hex.\n")
+	b.WriteString("- A sealed vote is sha256 of `chapter/v1|" + slug + "|" + e.id + "|<voter>|<candidate>|<salt>` in lowercase hex.\n")
+	b.WriteString("- Every action emits an event, and every transaction is public on the chain.\n")
+	return b.String()
+}
+
+func renderResult(e *election, ph el.Phase) string {
+	switch ph {
+	case el.PhaseCancelled:
+		return "No result. The election was cancelled.\n"
+	case el.PhaseCertified:
+	case el.PhaseClosed:
+		return "Not certified yet. Anyone can call `Certify` now.\n"
+	default:
+		return "No result yet. Certification is possible after " + fmtTime(e.tt.RevealEnd) + ".\n"
+	}
+	r := e.result
+	var b strings.Builder
+	switch r.status {
+	case el.StatusElected:
+		b.WriteString("**Elected:** " + code(r.winner.String()) + " with " + strconv.Itoa(r.topVotes) + " of " + strconv.Itoa(r.revealed) + " opened votes.\n\n")
+	case el.StatusTied:
+		names := make([]string, len(r.tied))
+		for i, a := range r.tied {
+			names[i] = code(a.String())
+		}
+		b.WriteString("**Tied:** " + strings.Join(names, ", ") + " with " + strconv.Itoa(r.topVotes) + " votes each. Chapter does not break ties. The organisation must hold a new election.\n\n")
+	default:
+		b.WriteString("**Void:** " + r.reason + ". No one was elected.\n\n")
+	}
+	b.WriteString(ufmt.Sprintf("- Sealed: %d, opened: %d, quorum: %d\n", r.committed, r.revealed, e.quorum))
+	b.WriteString("- Certified: " + fmtTime(r.certifiedAt) + "\n")
+	b.WriteString("- Roll hash at certification: " + code(r.rollHash) + "\n")
+	return b.String()
+}
+
+func renderRoll(slug, id string) string {
+	e, ok := getElection(slug, id)
+	if !ok {
+		return renderNotFound()
+	}
+	now := time.Now().Unix()
+	var b strings.Builder
+	b.WriteString("# Voter roll: election " + e.id + "\n\n")
+	b.WriteString(link("Back to the election", electionPath(slug, id)) + "\n\n")
+	if now < e.tt.NominationStart && !e.cancelled {
+		b.WriteString("The roll can still change until nomination opens on " + fmtTime(e.tt.NominationStart) + ".\n\n")
+	} else {
+		b.WriteString("Roll hash: " + code(currentRollHash(e, now)) + "\n\n")
+	}
+	b.WriteString(strconv.Itoa(e.roll.Size()) + " addresses, in the sorted order used for the hash:\n\n")
+	i := 0
+	e.roll.Iterate("", "", func(key string, _ any) bool {
+		i++
+		b.WriteString(strconv.Itoa(i) + ". " + code(key) + "\n")
+		return false
+	})
+	return b.String()
+}
+
+func renderBallots(slug, id string) string {
+	e, ok := getElection(slug, id)
+	if !ok {
+		return renderNotFound()
+	}
+	var b strings.Builder
+	b.WriteString("# Opened ballots: election " + e.id + "\n\n")
+	b.WriteString(link("Back to the election", electionPath(slug, id)) + "\n\n")
+	b.WriteString("Each opened vote is public. Sealed votes that were never opened are listed without a choice.\n\n")
+	if e.sealed == 0 {
+		b.WriteString("No sealed votes.\n")
+		return b.String()
+	}
+	b.WriteString("| Voter | Sealed hash | Opened for |\n|---|---|---|\n")
+	e.roll.Iterate("", "", func(key string, v any) bool {
+		bl := v.(*ballot)
+		if bl.commitment == "" {
+			return false
+		}
+		choice := "not opened"
+		if bl.choice != "" {
+			choice = code(bl.choice)
+		}
+		b.WriteString("| " + code(key) + " | " + code(bl.commitment) + " | " + choice + " |\n")
+		return false
+	})
+	return b.String()
+}
+
+func renderOffice(slug, officeSlug string) string {
+	o, ok := getOrg(slug)
+	if !ok {
+		return renderOrg(slug)
+	}
+	v := o.offices.Get(officeSlug)
+	if v == nil {
+		return "# Office not found\n\n" + link("Back to "+sanitize.InlineText(o.name), orgPath(slug)) + "\n"
+	}
+	off := v.(*office)
+	var b strings.Builder
+	b.WriteString("# " + sanitize.InlineText(o.name) + ": " + off.name + "\n\n")
+	b.WriteString(link("Home", "") + " / " + link(sanitize.InlineText(o.name), orgPath(slug)) + " / " + off.name + "\n\n")
+	if len(off.terms) == 0 {
+		b.WriteString("No one holds this office yet. A holder is written only by a certified, Elected result.\n")
+		return b.String()
+	}
+	latest := off.terms[len(off.terms)-1]
+	b.WriteString("**Current holder:** " + code(latest.holder.String()) + ", since " + fmtTime(latest.from) + " (" + link("election "+latest.electionID, electionPath(slug, latest.electionID)) + ")\n\n")
+	b.WriteString("Other realms can read this with `OfficeHolder(\"" + slug + "\", \"" + off.name + "\")`.\n\n")
+	b.WriteString("## All terms\n\n| From | Holder | Election |\n|---|---|---|\n")
+	for i := len(off.terms) - 1; i >= 0; i-- {
+		t := off.terms[i]
+		b.WriteString("| " + fmtTime(t.from) + " | " + code(t.holder.String()) + " | " + link(t.electionID, electionPath(slug, t.electionID)) + " |\n")
+	}
+	return b.String()
+}
