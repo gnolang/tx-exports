@@ -1,0 +1,10 @@
+module = "gno.land/r/g1jutn0scfag6kp4cty4z3j35nz4jln9lr926j6z/affinity/v1"
+gno = "0.9"
+
+# public: this is the canonical graph other realms build on. The second
+# generation imports it to write through, the example realms import Reader()
+# to read it or to attach their own graph to it, and a private realm can be
+# neither imported nor referenced by another realm's state. The data is also
+# other people's (every edge is somebody's declaration), so a redeploy that
+# wiped it would be the wrong power to keep: a fix ships as a successor that
+# reads this one, which is the whole point of the lineage package.

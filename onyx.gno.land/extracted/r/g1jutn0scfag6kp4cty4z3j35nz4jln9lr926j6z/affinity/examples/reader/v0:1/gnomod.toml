@@ -1,0 +1,8 @@
+module = "gno.land/r/g1jutn0scfag6kp4cty4z3j35nz4jln9lr926j6z/affinity/examples/reader/v0"
+gno = "0.9"
+
+# public: the extend filetest imports it, to prove that an edge written through
+# generation 2 reaches a realm that only knows generation 1, and a private
+# realm cannot be imported (measured: "is private and cannot be imported").
+# It holds no state, so redeploy-in-place, the one thing private buys, would
+# replace nothing worth keeping.

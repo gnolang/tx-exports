@@ -1,0 +1,7 @@
+module = "gno.land/r/g1jutn0scfag6kp4cty4z3j35nz4jln9lr926j6z/affinity/examples/iface/v0"
+gno = "0.9"
+
+# public: Teams and RenderTeams take an affinity.Reader, a value no transaction
+# argument can carry, so their only callers are other realms and run scripts,
+# and a private realm cannot be imported. It holds no state, so private would
+# buy nothing.

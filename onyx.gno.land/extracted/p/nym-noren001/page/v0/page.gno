@@ -1,0 +1,182 @@
+// Package page is the logic of a Noren home realm, shared by every page.
+//
+// Each person's page is a small private realm (gno.land/r/<name>/home) that
+// holds one *Page and passes its verified caller in. Keeping the logic here
+// means it is stored on chain once, instead of in every page: measured on
+// onyx, a realm carrying this code itself locked 17,681 bytes of storage
+// deposit when enabled (DECISIONS.md ADR-19).
+//
+// A Page is only ever reachable through the realm that created it: New
+// returns a value, which the realm keeps in an unexported variable and never
+// returns. Every
+// method that changes it takes the caller's address, which the realm derives
+// from its own crossing function, and refuses anyone but the owner.
+package page
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+
+	"gno.land/p/nym-noren001/noren/v0"
+)
+
+// ErrNotOwner is the panic message for an edit from anyone but the owner.
+const ErrNotOwner = "only the page owner can edit this page"
+
+// Page is one Noren page's content: name, bio, photo, curtain and links,
+// each validated by noren.CheckSlot.
+type Page struct {
+	owner  address
+	path   string // the realm's package path, e.g. gno.land/r/nym-hana001/home
+	name   string
+	bio    string
+	avatar string
+	theme  string
+	links  string // noren.EncodeLinks format
+}
+
+// New returns a page with its first content, checking every field. A realm
+// calls it once, from init, and keeps the value.
+func New(owner address, path, name, bio, avatar, theme, links string) Page {
+	if !owner.IsValid() {
+		panic("page: invalid owner address")
+	}
+	if !strings.HasPrefix(path, "gno.land/r/") {
+		panic("page: invalid realm path")
+	}
+	p := Page{owner: owner, path: path}
+	p.publish(name, bio, avatar, theme, links)
+	return p
+}
+
+func checkField(key, value string) {
+	if err := noren.CheckSlot(key, value); err != nil {
+		panic(key + ": " + err.Error())
+	}
+}
+
+func (p *Page) requireOwner(caller address) {
+	if caller != p.owner {
+		panic(ErrNotOwner)
+	}
+}
+
+func (p *Page) set(key, value string) {
+	checkField(key, value)
+	switch key {
+	case noren.SlotName:
+		p.name = value
+	case noren.SlotBio:
+		p.bio = value
+	case noren.SlotAvatar:
+		p.avatar = value
+	case noren.SlotTheme:
+		p.theme = value
+	case noren.SlotLinks:
+		p.links = value
+	}
+}
+
+func (p *Page) publish(name, bio, avatar, theme, links string) {
+	// Check every field first, so a bad one leaves the page unchanged.
+	checkField(noren.SlotName, name)
+	checkField(noren.SlotBio, bio)
+	checkField(noren.SlotAvatar, avatar)
+	checkField(noren.SlotTheme, theme)
+	checkField(noren.SlotLinks, links)
+	p.name, p.bio, p.avatar, p.theme, p.links = name, bio, avatar, theme, links
+}
+
+// Set changes one field: name, bio, avatar, theme or links. Links are one per
+// line, the label and URL separated by a tab.
+func (p *Page) Set(caller address, key, value string) {
+	p.requireOwner(caller)
+	p.set(key, value)
+}
+
+// Publish replaces the whole page at once. This is what the Noren editor calls.
+func (p *Page) Publish(caller address, name, bio, avatar, theme, links string) {
+	p.requireOwner(caller)
+	p.publish(name, bio, avatar, theme, links)
+}
+
+// Owner is the only address that can edit the page.
+func (p *Page) Owner() address {
+	return p.owner
+}
+
+// Fields returns the stored content, for the Noren editor.
+func (p *Page) Fields() (name, bio, avatar, theme, links string) {
+	return p.name, p.bio, p.avatar, p.theme, p.links
+}
+
+func (p *Page) field(key string) string {
+	switch key {
+	case noren.SlotName:
+		return p.name
+	case noren.SlotBio:
+		return p.bio
+	case noren.SlotAvatar:
+		return p.avatar
+	case noren.SlotTheme:
+		return p.theme
+	case noren.SlotLinks:
+		return p.links
+	}
+	return ""
+}
+
+// Manifest lists every field with the SHA-256 of its value, one
+// "<key> <hex>" per line, so the editor knows what to push after a redeploy.
+func (p *Page) Manifest() string {
+	var b strings.Builder
+	for _, k := range noren.SlotKeys() {
+		sum := sha256.Sum256([]byte(p.field(k)))
+		b.WriteString(k + " " + hex.EncodeToString(sum[:]) + "\n")
+	}
+	return b.String()
+}
+
+func (p *Page) profile() noren.Profile {
+	pr := noren.FromSlots(p.name, p.bio, p.avatar, p.theme, p.links)
+	if pr.Name == "" {
+		pr.Name = "A Noren page"
+	}
+	pr.Avatar = SizedAvatar(pr.Avatar)
+	return pr
+}
+
+// Namespace is the name or address part of the realm path: what follows /u/.
+func (p *Page) Namespace() string {
+	ns := strings.TrimPrefix(p.path, "gno.land/r/")
+	if i := strings.Index(ns, "/"); i >= 0 {
+		ns = ns[:i]
+	}
+	return ns
+}
+
+// Card returns a compact card of the page for other realms to show.
+func (p *Page) Card() string {
+	return noren.Card(p.profile(), "/u/"+p.Namespace())
+}
+
+// Render draws the page around blocks, the markdown the Noren hub keeps for it
+// (tips, goal, wishlist, supporters, reactions, ema wall, seals).
+func (p *Page) Render(blocks string) string {
+	return noren.RenderPage(p.profile(), p.path, blocks)
+}
+
+// EditForm is the owner's edit form on gnoweb; it posts to the realm's Set.
+func (p *Page) EditForm() string {
+	var b strings.Builder
+	b.WriteString("# Edit this page\n\n")
+	b.WriteString("Only the owner's wallet can save changes. The Noren editor does the same with a live preview.\n\n")
+	b.WriteString("<gno-form exec=\"Set\">\n")
+	for _, k := range noren.SlotKeys() {
+		b.WriteString("<gno-select name=\"key\" value=\"" + k + "\" />\n")
+	}
+	b.WriteString("<gno-textarea name=\"value\" rows=\"4\" placeholder=\"New value\" />\n")
+	b.WriteString("</gno-form>\n")
+	return b.String()
+}

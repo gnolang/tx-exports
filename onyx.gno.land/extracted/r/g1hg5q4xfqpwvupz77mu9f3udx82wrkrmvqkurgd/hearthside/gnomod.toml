@@ -1,0 +1,6 @@
+# BEFORE DEPLOYING: replace g1hg5q4xfqpwvupz77mu9f3udx82wrkrmvqkurgd with the g1...
+# address of the key that will sign the deploy transaction. The module
+# path must match the -pkgpath used in `gnokey maketx addpkg`, and the
+# last component must match the package name (hearthside).
+module = "gno.land/r/g1hg5q4xfqpwvupz77mu9f3udx82wrkrmvqkurgd/hearthside"
+gno = "0.9"

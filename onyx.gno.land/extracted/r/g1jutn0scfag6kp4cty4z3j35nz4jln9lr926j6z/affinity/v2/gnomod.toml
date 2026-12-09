@@ -1,0 +1,8 @@
+module = "gno.land/r/g1jutn0scfag6kp4cty4z3j35nz4jln9lr926j6z/affinity/v2"
+gno = "0.9"
+
+# public: its Reader() is an affinity.Rich other realms are meant to take
+# (the iface example accepts it in place of the first generation's), and the
+# next generation would build on it the way this one builds on v1, which a
+# private realm forbids. Like v1, the extension data belongs to the people who
+# wrote it, so a redeploy that wiped it is not a power worth keeping.
