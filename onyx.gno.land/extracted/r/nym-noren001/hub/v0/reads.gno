@@ -1,0 +1,270 @@
+package hub
+
+import (
+	"chain/runtime"
+	"strings"
+
+	"gno.land/r/sys/users"
+)
+
+// Reads for the Noren app (through vm/qeval_json) and for other realms. Every
+// getter returns copies; nothing returns a pointer into the hub's state.
+
+// IsSupporter reports whether fan has ever paid page (tip, pledge or unlock).
+// Other realms can import the hub and call it to give supporters a perk.
+func IsSupporter(page, fan string) bool {
+	_, ok := getRecord("s/"+page+"/", fan)
+	return ok
+}
+
+// Support returns how many times fan paid page, the ugnot paid in total, and
+// the block height of the first payment. All zero when fan never paid.
+func Support(page, fan string) (count int, totalUgnot int64, firstHeight int64) {
+	f, ok := getRecord("s/"+page+"/", fan)
+	if !ok {
+		return 0, 0, 0
+	}
+	return int(atoi64(f[0])), atoi64(f[1]), atoi64(f[2])
+}
+
+// SupportedPages returns every page fan supports (the pages whose seal fan
+// holds), in no particular order.
+func SupportedPages(fan string) []string {
+	out := []string{}
+	prefix := "f/" + fan + "/"
+	buckets.Iterate(prefix, prefix+"~", func(_ string, v any) bool {
+		for _, line := range strings.Split(v.(string), "\n") {
+			if i := strings.Index(line, "|"); i > 0 {
+				out = append(out, line[:i])
+			}
+		}
+		return false
+	})
+	return out
+}
+
+// HasUnlocked reports whether fan has unlocked page's paid link id. The Noren
+// unlock service reads it before revealing a link.
+func HasUnlocked(page, id, fan string) bool {
+	p := getPage(page)
+	if p == nil {
+		return false
+	}
+	i := findPaidLink(p, id)
+	if i < 0 {
+		return false
+	}
+	_, ok := getRecord(unlockPrefix(p, p.paidLinks[i]), fan)
+	return ok
+}
+
+// HasPage reports whether page has opened a Noren page.
+func HasPage(page string) bool {
+	return getPage(page) != nil
+}
+
+// RecentView is one recent payment.
+type RecentView struct {
+	Fan     string
+	Ugnot   int64
+	Message string // escaped markdown
+	Height  int64
+	Kind    string
+}
+
+// GoalView describes one goal.
+type GoalView struct {
+	ID            int
+	Title         string // escaped markdown
+	TargetUgnot   int64
+	RaisedUgnot   int64
+	RefundedUgnot int64
+	Backers       int
+	LargestUgnot  int64 // the largest amount one wallet has pledged
+	Deadline      int64
+	Status        string // open, succeeded, failed, withdrawn or cancelled
+}
+
+// WishView is one wishlist item and how much of it is covered.
+type WishView struct {
+	Name         string // escaped markdown
+	Icon         string
+	CostUgnot    int64
+	CoveredUgnot int64
+}
+
+// PaidLinkView describes a paid link without its secret.
+type PaidLinkView struct {
+	ID         string
+	Label      string // escaped markdown
+	PriceUgnot int64
+	SecretHash string
+	Unlocks    int
+}
+
+// EmaView is one wish on a wall.
+type EmaView struct {
+	ID     int
+	Fan    string
+	Text   string // escaped markdown
+	Height int64
+	Hidden bool
+	Pinned bool
+}
+
+// PageView is everything the app shows about a page.
+type PageView struct {
+	Owner          string
+	Unit           string
+	PriceUgnot     int64
+	Thanks         string // escaped markdown
+	Listed         bool
+	OpenedAt       int64
+	Supporters     int
+	TippedUgnot    int64
+	WithdrawnUgnot int64
+	Reactions      []int // sakura, sparkle, matcha, party
+	Recent         []RecentView
+	Goal           GoalView // zero value when the page has never set a goal
+	Goals          int
+	Wishes         []WishView
+	PaidLinks      []PaidLinkView
+	EmaCount       int
+	Height         int64
+}
+
+func goalView(g *goal) GoalView {
+	return GoalView{ID: g.id, Title: g.title, TargetUgnot: g.target, RaisedUgnot: g.raised,
+		RefundedUgnot: g.refunded, Backers: g.backers, LargestUgnot: g.largest, Deadline: g.deadline, Status: goalStatus(g)}
+}
+
+// wishViews spreads the tips received since the wishlist was set over its
+// items, in order.
+func wishViews(p *page) []WishView {
+	pool := p.tipped - p.wishBase
+	out := make([]WishView, 0, len(p.wishes))
+	for _, w := range p.wishes {
+		covered := w.cost
+		if pool < w.cost {
+			covered = pool
+		}
+		if covered < 0 {
+			covered = 0
+		}
+		pool -= covered
+		out = append(out, WishView{Name: w.name, Icon: w.icon, CostUgnot: w.cost, CoveredUgnot: covered})
+	}
+	return out
+}
+
+// GetPage returns a copy of page's state. ok is false if page has no Noren page.
+func GetPage(page string) (view PageView, ok bool) {
+	p := getPage(page)
+	if p == nil {
+		return PageView{}, false
+	}
+	v := PageView{Owner: page, Unit: p.unit, PriceUgnot: p.price, Thanks: p.thanks, Listed: p.listed,
+		OpenedAt: p.openedAt, Supporters: p.supporters, TippedUgnot: p.tipped, WithdrawnUgnot: p.withdrawn,
+		Goals: len(p.goals), EmaCount: p.emaSeq, Height: runtime.ChainHeight()}
+	v.Reactions = append([]int{}, p.reactions...)
+	for _, r := range p.recents {
+		v.Recent = append(v.Recent, RecentView{Fan: r.fan.String(), Ugnot: r.ugnot, Message: r.msg, Height: r.at, Kind: r.kind})
+	}
+	if g := currentGoal(p); g != nil {
+		v.Goal = goalView(g)
+	}
+	v.Wishes = wishViews(p)
+	for _, l := range p.paidLinks {
+		v.PaidLinks = append(v.PaidLinks, PaidLinkView{ID: l.id, Label: l.label, PriceUgnot: l.price, SecretHash: l.secretHash, Unlocks: l.unlocks})
+	}
+	return v, true
+}
+
+// GetGoal returns one of page's goals by its number.
+func GetGoal(page string, id int) (view GoalView, ok bool) {
+	p := getPage(page)
+	if p == nil || id < 1 || id > len(p.goals) {
+		return GoalView{}, false
+	}
+	return goalView(p.goals[id-1]), true
+}
+
+// PledgeOf returns the ugnot fan still has held in page's goal id.
+func PledgeOf(page string, id int, fan string) int64 {
+	f, ok := getRecord("q/"+page+"/"+i64(int64(id))+"/", fan)
+	if !ok {
+		return 0
+	}
+	return atoi64(f[0])
+}
+
+// Ema returns up to count of page's newest wishes, pinned ones first, hidden
+// ones included and flagged.
+func Ema(page string, count int) []EmaView {
+	p := getPage(page)
+	if p == nil {
+		return nil
+	}
+	if count < 1 || count > EmaChunkSize*EmaChunks {
+		count = EmaChunkSize
+	}
+	out := []EmaView{}
+	seen := map[int]bool{}
+	for _, e := range p.pinned {
+		out = append(out, EmaView{ID: e.id, Fan: e.fan.String(), Text: e.text, Height: e.at, Hidden: e.hidden, Pinned: true})
+		seen[e.id] = true
+	}
+	for _, e := range newestEntries(p, count) {
+		if !seen[e.id] {
+			out = append(out, EmaView{ID: e.id, Fan: e.fan.String(), Text: e.text, Height: e.at, Hidden: e.hidden})
+		}
+	}
+	return out
+}
+
+// Pages returns up to count listed pages in opening order, starting after
+// offset pages.
+func Pages(offset, count int) []string {
+	if count < 1 || count > 100 {
+		count = 20
+	}
+	out := []string{}
+	st.order.IterateByOffset(offset, count*4, func(_ string, v any) bool {
+		if p := getPage(v.(string)); p != nil && p.listed {
+			out = append(out, v.(string))
+		}
+		return len(out) >= count
+	})
+	return out
+}
+
+// Frozen reports whether this hub version still takes new goals and paid links.
+func Frozen() bool {
+	return st.frozen
+}
+
+// Admin returns the hub admin's address.
+func Admin() string {
+	return st.admin.String()
+}
+
+// AddressOf returns the address registered under a gno.land name, or "".
+func AddressOf(name string) string {
+	u, _ := users.ResolveName(name)
+	if u == nil || u.IsDeleted() {
+		return ""
+	}
+	return u.Addr().String()
+}
+
+// NameOf returns the current gno.land name of addr, or "".
+func NameOf(addr string) string {
+	if !address(addr).IsValid() {
+		return ""
+	}
+	u := users.ResolveAddress(address(addr))
+	if u == nil || u.IsDeleted() {
+		return ""
+	}
+	return u.Name()
+}
