@@ -1,0 +1,3 @@
+module = "gno.land/r/nym-thoughtcrime001/thoughtcrime"
+gno = "0.9"
+private = true
