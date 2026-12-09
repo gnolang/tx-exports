@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-381107
+381419
 ```
 
 ## addpkgs
@@ -625,6 +625,7 @@
       1 "gno.land/r/moul/x/wesh/v0"
       1 "gno.land/r/moul/x/wiki/v0"
       1 "gno.land/r/moul/zones/v0"
+      1 "gno.land/r/nym-emman442/blog"
       1 "gno.land/r/nym-nobody777/blog"
       1 "gno.land/r/nym-thegnomic001/gnomic"
       1 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
@@ -668,26 +669,26 @@
 ## top realm calls
 ```
   33967 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
-  31516 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
+  31518 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18443 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14601 "gno.land/r/gnoland/wugnot"
-  10080 "gno.land/r/akkadia/beta/abt"
-   7176 "gno.land/r/gnoswap/staker"
-   7052 "gno.land/r/gnoswap/gov/staker"
+  14605 "gno.land/r/gnoland/wugnot"
+  10085 "gno.land/r/akkadia/beta/abt"
+   7177 "gno.land/r/gnoswap/staker"
+   7069 "gno.land/r/gnoswap/gov/staker"
    6752 "gno.land/r/gnoswap/launchpad"
-   6433 "gno.land/r/gnoswap/position"
-   5851 "gno.land/r/gnoswap/router"
-   5620 "gno.land/r/gnoswap/gns"
+   6434 "gno.land/r/gnoswap/position"
+   5855 "gno.land/r/gnoswap/router"
+   5624 "gno.land/r/gnoswap/gns"
    5521 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    5432 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
-   3072 "gno.land/r/akkadia/beta/lotto"
-   2319 "gno.land/r/gnoswap/order/dca"
-   1533 "gno.land/r/gnoswap/gnft"
-   1276 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
+   3103 "gno.land/r/akkadia/beta/lotto"
+   2337 "gno.land/r/gnoswap/order/dca"
+   1534 "gno.land/r/gnoswap/gnft"
+   1277 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
-    998 "gno.land/r/gnoswap/emission"
+   1002 "gno.land/r/gnoswap/emission"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
     361 "gno.land/r/nym-thegnomic001/gnomic"
@@ -699,7 +700,7 @@
     167 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble2"
     167 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_reveal_bridge_v1"
     148 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble"
-    142 "gno.land/r/sys/namereg/v0"
+    143 "gno.land/r/sys/namereg/v0"
     138 "gno.land/r/gnoland/blog"
     131 "gno.land/r/gnoswap/gov/governance"
     123 "gno.land/r/sys/users"
@@ -709,8 +710,8 @@
      78 "gno.land/r/gnops/valopers"
      62 "gno.land/r/g1zdaz6sypk5tdsjc2fzsqrrn4ttn8qzmnl4waqp/hlgnot"
      50 "gno.land/r/gov/dao"
+     43 "gno.land/r/demo/defi/grc20factory"
      42 "gno.land/r/akkadia/beta/definition"
-     42 "gno.land/r/demo/defi/grc20factory"
      42 "gno.land/r/g17cjym5e9hhws46lt6329pv2gtx2ay0503hgems/gems/v1"
      41 "gno.land/r/moul/x/reaper/v0"
      37 "gno.land/r/moul/home"
