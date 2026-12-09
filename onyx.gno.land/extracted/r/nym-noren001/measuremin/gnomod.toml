@@ -1,0 +1,3 @@
+module = "gno.land/r/nym-noren001/measuremin"
+gno = "0.9"
+private = true

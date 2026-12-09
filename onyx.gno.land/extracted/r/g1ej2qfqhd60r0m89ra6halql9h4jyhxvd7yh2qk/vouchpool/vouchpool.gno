@@ -1,0 +1,410 @@
+// Package vouchpool is a social escrow realm.
+//
+//   - A person posts a need, with a proof link.
+//   - Donors lock ugnot on that post and pick a vouch threshold. Two active
+//     deposits on one post can never share a threshold.
+//   - Only addresses marked eligible by the verifier (Telegram account of at
+//     least 4 years, checked off-chain) can vouch.
+//   - When a post's vouch count reaches a deposit's threshold, that deposit is
+//     released to the author and the donor earns points.
+//   - A deposit is locked for 7 days. After that it can no longer be released
+//     and the donor can reclaim it.
+package vouchpool
+
+import (
+	"chain"
+	"chain/banker"
+	"chain/runtime"
+	"chain/runtime/unsafe"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	Denom             = "ugnot"
+	MinDeposit        = int64(1000000) // 1 GNOT
+	ExpirySeconds     = int64(7 * 24 * 60 * 60)
+	MaxThreshold      = 100
+	MaxActiveDeposits = 20 // per post, keeps gas bounded
+	MaxTitleLen       = 120
+	MaxBodyLen        = 2000
+	MaxProofLen       = 500
+	statusActive      = 0
+	statusReleased    = 1
+	statusReclaimed   = 2
+)
+
+type DepositRecord struct {
+	ID        int
+	Donor     address
+	Amount    int64
+	Threshold int
+	CreatedAt int64
+	Status    int
+}
+
+type Post struct {
+	ID        int
+	Author    address
+	Title     string
+	Body      string
+	Proof     string
+	CreatedAt int64
+	Vouches   int
+	Vouchers  map[string]bool
+	Deposits  []*DepositRecord
+	Closed    bool
+}
+
+var (
+	verifier address
+	posts    []*Post
+	eligible = map[string]bool{}
+	points   = map[string]int64{}
+	openPost = map[string]int{} // author -> id of their open post
+)
+
+func init() {
+	// The deployer is the first verifier. Change it with SetVerifier.
+	verifier = unsafe.OriginCaller()
+}
+
+// ---------------------------------------------------------------- verifier
+
+// SetVerifier hands the verifier role to another address.
+func SetVerifier(cur realm, newVerifier address) {
+	if cur.Previous().Address() != verifier {
+		panic("only the verifier can do this")
+	}
+	if !newVerifier.IsValid() {
+		panic("invalid address")
+	}
+	verifier = newVerifier
+	chain.Emit("VerifierChanged", "verifier", newVerifier.String())
+}
+
+// MarkEligible records that the off-chain check passed for this address.
+func MarkEligible(cur realm, voucher address) {
+	if cur.Previous().Address() != verifier {
+		panic("only the verifier can do this")
+	}
+	if !voucher.IsValid() {
+		panic("invalid address")
+	}
+	eligible[voucher.String()] = true
+	chain.Emit("VoucherEligible", "voucher", voucher.String())
+}
+
+// RevokeEligible removes an address from the eligible set.
+func RevokeEligible(cur realm, voucher address) {
+	if cur.Previous().Address() != verifier {
+		panic("only the verifier can do this")
+	}
+	delete(eligible, voucher.String())
+	chain.Emit("VoucherRevoked", "voucher", voucher.String())
+}
+
+// ------------------------------------------------------------------- posts
+
+// CreatePost publishes a need. proof is a link or content hash. An author can
+// have one open post at a time.
+func CreatePost(cur realm, title, body, proof string) int {
+	author := cur.Previous().Address()
+	if len(title) == 0 || len(title) > MaxTitleLen {
+		panic("title must be 1-" + strconv.Itoa(MaxTitleLen) + " characters")
+	}
+	if len(body) == 0 || len(body) > MaxBodyLen {
+		panic("body must be 1-" + strconv.Itoa(MaxBodyLen) + " characters")
+	}
+	if len(proof) == 0 || len(proof) > MaxProofLen {
+		panic("proof is required (1-" + strconv.Itoa(MaxProofLen) + " characters)")
+	}
+	if _, ok := openPost[author.String()]; ok {
+		panic("you already have an open post")
+	}
+	id := len(posts)
+	posts = append(posts, &Post{
+		ID:        id,
+		Author:    author,
+		Title:     title,
+		Body:      body,
+		Proof:     proof,
+		CreatedAt: time.Now().Unix(),
+		Vouchers:  map[string]bool{},
+	})
+	openPost[author.String()] = id
+	chain.Emit("PostCreated", "id", strconv.Itoa(id), "author", author.String())
+	return id
+}
+
+// ClosePost lets the author close their post once no deposit is still active.
+func ClosePost(cur realm, postID int) {
+	p := mustPost(postID)
+	if cur.Previous().Address() != p.Author {
+		panic("only the author can close this post")
+	}
+	if p.Closed {
+		panic("already closed")
+	}
+	if activeCount(p) > 0 {
+		panic("active deposits remain: wait for release or let donors reclaim")
+	}
+	p.Closed = true
+	delete(openPost, p.Author.String())
+	chain.Emit("PostClosed", "id", strconv.Itoa(postID))
+}
+
+// ---------------------------------------------------------------- deposits
+
+// Deposit locks the ugnot sent with this call on a post. The deposit is
+// released to the author when the post reaches `threshold` vouches.
+// Send coins with the transaction, for example -send "2000000ugnot".
+func Deposit(cur realm, postID int, threshold int) int {
+	runtime.AssertOriginCall()
+	donor := cur.Previous().Address()
+	p := mustPost(postID)
+
+	if p.Closed {
+		panic("post is closed")
+	}
+	if donor == p.Author {
+		panic("authors cannot fund their own post")
+	}
+	sent := unsafe.OriginSend()
+	if len(sent) != 1 || sent[0].Denom != Denom {
+		panic("send exactly one coin type: " + Denom)
+	}
+	amount := sent[0].Amount
+	if amount < MinDeposit {
+		panic("minimum deposit is " + strconv.FormatInt(MinDeposit, 10) + Denom)
+	}
+	if threshold <= p.Vouches {
+		panic("threshold must be above the current vouch count (" + strconv.Itoa(p.Vouches) + ")")
+	}
+	if threshold > MaxThreshold {
+		panic("threshold cannot exceed " + strconv.Itoa(MaxThreshold))
+	}
+	now := time.Now().Unix()
+	if thresholdTaken(p, threshold, now) {
+		panic("another donor already uses this threshold on this post")
+	}
+	if liveCount(p, now) >= MaxActiveDeposits {
+		panic("this post has the maximum number of active deposits")
+	}
+
+	d := &DepositRecord{
+		ID:        len(p.Deposits),
+		Donor:     donor,
+		Amount:    amount,
+		Threshold: threshold,
+		CreatedAt: now,
+		Status:    statusActive,
+	}
+	p.Deposits = append(p.Deposits, d)
+	chain.Emit("Deposited",
+		"post", strconv.Itoa(postID),
+		"deposit", strconv.Itoa(d.ID),
+		"donor", donor.String(),
+		"threshold", strconv.Itoa(threshold))
+	return d.ID
+}
+
+// Reclaim returns an expired, unreleased deposit to its donor.
+func Reclaim(cur realm, postID int, depositID int) {
+	p := mustPost(postID)
+	if depositID < 0 || depositID >= len(p.Deposits) {
+		panic("unknown deposit")
+	}
+	d := p.Deposits[depositID]
+	if cur.Previous().Address() != d.Donor {
+		panic("only the donor can reclaim")
+	}
+	if d.Status != statusActive {
+		panic("deposit is not active")
+	}
+	if !isExpired(d, time.Now().Unix()) {
+		panic("deposit is locked until it expires")
+	}
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	d.Status = statusReclaimed // state first, then pay
+	pay(b, d.Donor, d.Amount)
+	chain.Emit("Reclaimed", "post", strconv.Itoa(postID), "deposit", strconv.Itoa(depositID))
+}
+
+// ------------------------------------------------------------------ vouches
+
+// Vouch adds one vouch from an eligible address and releases any deposit whose
+// threshold has now been reached.
+func Vouch(cur realm, postID int) {
+	voucher := cur.Previous().Address()
+	key := voucher.String()
+	if !eligible[key] {
+		panic("not eligible: complete the Telegram check with the verifier first")
+	}
+	p := mustPost(postID)
+	if p.Closed {
+		panic("post is closed")
+	}
+	if voucher == p.Author {
+		panic("authors cannot vouch for themselves")
+	}
+	if p.Vouchers[key] {
+		panic("you already vouched for this post")
+	}
+	p.Vouchers[key] = true
+	p.Vouches++
+	chain.Emit("Vouched", "post", strconv.Itoa(postID), "count", strconv.Itoa(p.Vouches))
+
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	releaseDue(b, p)
+}
+
+func releaseDue(b banker.Banker, p *Post) {
+	now := time.Now().Unix()
+	for _, d := range p.Deposits {
+		if d.Status != statusActive || d.Threshold > p.Vouches {
+			continue
+		}
+		if isExpired(d, now) {
+			continue // too late: the donor can reclaim it
+		}
+		d.Status = statusReleased // state first, then pay
+		points[d.Donor.String()] += pointsFor(d.Amount)
+		pay(b, p.Author, d.Amount)
+		chain.Emit("Released",
+			"post", strconv.Itoa(p.ID),
+			"deposit", strconv.Itoa(d.ID),
+			"donor", d.Donor.String())
+	}
+}
+
+// ------------------------------------------------------------------ helpers
+
+func pay(b banker.Banker, to address, amount int64) {
+	from := unsafe.CurrentRealm().Address()
+	b.SendCoins(from, to, chain.Coins{{Denom: Denom, Amount: amount}})
+}
+
+func mustPost(id int) *Post {
+	if id < 0 || id >= len(posts) {
+		panic("unknown post")
+	}
+	return posts[id]
+}
+
+// pointsFor gives one point per whole GNOT donated. Deposits are at least
+// MinDeposit, so a release always earns at least one point.
+func pointsFor(amount int64) int64 {
+	return amount / MinDeposit
+}
+
+func isExpired(d *DepositRecord, now int64) bool {
+	return now > d.CreatedAt+ExpirySeconds
+}
+
+// thresholdTaken reports whether a live deposit already uses this threshold.
+// Expired deposits can no longer be released, so they do not block reuse.
+func thresholdTaken(p *Post, threshold int, now int64) bool {
+	for _, d := range p.Deposits {
+		if d.Status == statusActive && !isExpired(d, now) && d.Threshold == threshold {
+			return true
+		}
+	}
+	return false
+}
+
+// liveCount counts deposits that can still be released.
+func liveCount(p *Post, now int64) int {
+	n := 0
+	for _, d := range p.Deposits {
+		if d.Status == statusActive && !isExpired(d, now) {
+			n++
+		}
+	}
+	return n
+}
+
+// activeCount counts every unresolved deposit, expired ones included.
+func activeCount(p *Post) int {
+	n := 0
+	for _, d := range p.Deposits {
+		if d.Status == statusActive {
+			n++
+		}
+	}
+	return n
+}
+
+// -------------------------------------------------------------- read-only API
+
+func PointsOf(addr address) int64 { return points[addr.String()] }
+
+func IsEligible(addr address) bool { return eligible[addr.String()] }
+
+func Verifier() address { return verifier }
+
+// ------------------------------------------------------------------- Render
+
+func Render(path string) string {
+	if path == "" {
+		return renderFeed()
+	}
+	if strings.HasPrefix(path, "api/") {
+		return renderAPI(path) // JSON for the website, see api.gno
+	}
+	if strings.HasPrefix(path, "post/") {
+		id, err := strconv.Atoi(strings.TrimPrefix(path, "post/"))
+		if err != nil || id < 0 || id >= len(posts) {
+			return "# Post not found"
+		}
+		return renderPost(posts[id])
+	}
+	return "# Not found"
+}
+
+func renderFeed() string {
+	out := "# Vouch Pool\n\n"
+	out += "Post a need with proof. Donors lock GNOT and pick a vouch threshold. "
+	out += "When enough eligible members vouch, the funds go to the author.\n\n"
+	out += "Posts: " + strconv.Itoa(len(posts)) + " | Eligible vouchers: " + strconv.Itoa(len(eligible)) + "\n\n"
+	if len(posts) == 0 {
+		return out + "_No posts yet._\n"
+	}
+	for i := len(posts) - 1; i >= 0; i-- {
+		p := posts[i]
+		status := "open"
+		if p.Closed {
+			status = "closed"
+		}
+		out += "- [" + p.Title + "](:post/" + strconv.Itoa(p.ID) + ") - " +
+			strconv.Itoa(p.Vouches) + " vouches, " +
+			strconv.Itoa(activeCount(p)) + " active deposits (" + status + ")\n"
+	}
+	return out
+}
+
+func renderPost(p *Post) string {
+	out := "# " + p.Title + "\n\n"
+	out += "Author: " + p.Author.String() + "\n\n"
+	out += p.Body + "\n\n"
+	out += "Proof: " + p.Proof + "\n\n"
+	out += "Vouches: " + strconv.Itoa(p.Vouches) + "\n\n"
+	out += "## Deposits\n\n"
+	if len(p.Deposits) == 0 {
+		return out + "_No deposits yet._\n"
+	}
+	for _, d := range p.Deposits {
+		state := "active"
+		if d.Status == statusReleased {
+			state = "released"
+		} else if d.Status == statusReclaimed {
+			state = "reclaimed"
+		}
+		expires := time.Unix(d.CreatedAt+ExpirySeconds, 0).UTC().Format("2006-01-02 15:04")
+		out += "- " + strconv.FormatInt(d.Amount, 10) + Denom + " from " + d.Donor.String() +
+			" releases at " + strconv.Itoa(d.Threshold) + " vouches, expires " + expires +
+			" UTC (" + state + ")\n"
+	}
+	return out
+}
