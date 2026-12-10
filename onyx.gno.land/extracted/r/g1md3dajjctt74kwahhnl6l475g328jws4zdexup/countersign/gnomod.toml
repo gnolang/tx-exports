@@ -1,0 +1,3 @@
+# Deployed on Onyx testnet (chain onyx-1) under the deployer address.
+module = "gno.land/r/g1md3dajjctt74kwahhnl6l475g328jws4zdexup/countersign"
+gno = "0.9"
