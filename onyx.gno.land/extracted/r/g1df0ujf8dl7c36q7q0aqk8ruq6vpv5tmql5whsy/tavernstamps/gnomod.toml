@@ -1,0 +1,4 @@
+# Module path must match the deployer namespace.
+# module path must match the -pkgpath flag of `gnokey maketx addpkg`.
+module = "gno.land/r/g1df0ujf8dl7c36q7q0aqk8ruq6vpv5tmql5whsy/tavernstamps"
+gno = "0.9"
