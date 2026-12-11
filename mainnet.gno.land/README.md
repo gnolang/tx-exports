@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-386001
+386566
 ```
 
 ## addpkgs
@@ -391,6 +391,7 @@
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/crowdfund"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/deposits/v2"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/fee_split/v2"
+      1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/invoices/v2"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/loans/v3"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/netting/v2"
       1 "gno.land/r/g1qp5pt8cdq2f6kfdamn3yuxwg6quqnfpyewzz39/payroll/v2"
@@ -678,23 +679,23 @@
   33968 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
   31523 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18444 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  14653 "gno.land/r/gnoland/wugnot"
-  10132 "gno.land/r/akkadia/beta/abt"
-   7217 "gno.land/r/gnoswap/staker"
-   7214 "gno.land/r/gnoswap/gov/staker"
+  14657 "gno.land/r/gnoland/wugnot"
+  10134 "gno.land/r/akkadia/beta/abt"
+   7244 "gno.land/r/gnoswap/gov/staker"
+   7218 "gno.land/r/gnoswap/staker"
    6830 "gno.land/r/gnoswap/launchpad"
-   6468 "gno.land/r/gnoswap/position"
-   5887 "gno.land/r/gnoswap/router"
-   5657 "gno.land/r/gnoswap/gns"
+   6469 "gno.land/r/gnoswap/position"
+   5889 "gno.land/r/gnoswap/router"
+   5658 "gno.land/r/gnoswap/gns"
    5521 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    5433 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5267 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    3137 "gno.land/r/akkadia/beta/lotto"
-   2488 "gno.land/r/gnoswap/order/dca"
+   2502 "gno.land/r/gnoswap/order/dca"
    1540 "gno.land/r/gnoswap/gnft"
    1286 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
-   1031 "gno.land/r/gnoswap/emission"
+   1036 "gno.land/r/gnoswap/emission"
    1009 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
     622 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/c/bazaargens"
     433 "gno.land/r/nym-thegnomic001/gnomic_airdrop"
