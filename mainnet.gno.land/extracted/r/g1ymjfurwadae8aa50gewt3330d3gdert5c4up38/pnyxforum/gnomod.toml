@@ -1,0 +1,4 @@
+# Pnyx forum realm. DEV-KEY DEPLOY staging copy (2026-11-28):
+# module path uses the dev key address as deployer.
+module = "gno.land/r/g1ymjfurwadae8aa50gewt3330d3gdert5c4up38/pnyxforum"
+gno = "0.9"
