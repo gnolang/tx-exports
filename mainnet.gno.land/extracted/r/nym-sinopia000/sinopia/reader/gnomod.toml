@@ -1,0 +1,3 @@
+module = "gno.land/r/nym-sinopia000/sinopia/reader"
+gno = "0.9"
+private = true
