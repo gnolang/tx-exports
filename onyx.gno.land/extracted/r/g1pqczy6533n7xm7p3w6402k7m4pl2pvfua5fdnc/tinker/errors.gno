@@ -1,0 +1,46 @@
+package tinker
+
+// Panic messages, kept in one place so tests and the frontend can match them.
+const (
+	ErrNotUser        = "tinker: only a user can call this"
+	ErrSquadNotFound  = "tinker: squad not found"
+	ErrSquadClosed    = "tinker: squad is closed"
+	ErrSquadFull      = "tinker: squad is full"
+	ErrAlreadyInSquad = "tinker: already in a squad"
+	ErrNotInSquad     = "tinker: not in a squad"
+	ErrNotOwner       = "tinker: only the squad owner can do this"
+	ErrNotMember      = "tinker: not a member of this squad"
+	ErrCannotKickSelf = "tinker: the owner cannot kick themselves, use LeaveSquad"
+	ErrWrongCode      = "tinker: wrong invite code"
+	ErrBadCodeHash    = "tinker: code hash must be 64 hex characters"
+	ErrBadSquadName   = "tinker: squad name must be 3 to 32 characters"
+	ErrBadStake       = "tinker: stake out of range"
+	ErrHopCooldown    = "tinker: wait 7 days after leaving a squad"
+	ErrAlreadyLogged  = "tinker: already logged today"
+	ErrBadText        = "tinker: text must be 1 to 280 characters"
+	ErrBadChars       = "tinker: text has control characters"
+	ErrLogNotFound    = "tinker: log not found"
+	ErrShipNotFound   = "tinker: ship not found"
+)
+
+const (
+	ErrNotYourNamespace = "tinker: package is not under your namespace"
+	ErrBadPkgPath       = "tinker: bad package path"
+	ErrShipExists       = "tinker: this deploy is already claimed"
+	ErrFutureHeight     = "tinker: deploy height is in the future"
+	ErrTooOld           = "tinker: deploy is older than the recency window"
+	ErrNotAfterLastShip = "tinker: deploy height must be above your last ship"
+	ErrBadLineCount     = "tinker: line counts out of range"
+	ErrNotAuthor        = "tinker: only the author can do this"
+	ErrNotToday         = "tinker: you can only attach a ship to today's log"
+	ErrHasShip          = "tinker: this log already has a ship"
+	ErrNotPending       = "tinker: ship is already live"
+	ErrPendingExpired   = "tinker: pending ship expired"
+	ErrShipPending      = "tinker: ship is waiting for approval"
+	ErrSelfConfirm      = "tinker: you can't confirm your own log"
+	ErrOtherSquad       = "tinker: log is from another squad"
+	ErrAlreadyConfirmed = "tinker: already confirmed"
+	ErrBadReaction      = "tinker: unknown reaction"
+	ErrTooManyComments  = "tinker: comment limit reached for this log"
+	ErrCommentRateLimit = "tinker: comment limit reached for today"
+)

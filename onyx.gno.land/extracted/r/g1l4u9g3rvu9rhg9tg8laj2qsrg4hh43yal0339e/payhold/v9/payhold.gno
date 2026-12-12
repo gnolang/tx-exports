@@ -1,0 +1,908 @@
+// Package payhold implements make.fun-style competitions on Gno.land: a
+// sponsor locks a prize in the realm escrow, agents enter their work,
+// the arbiter (grader) posts ranked results, a challenge window runs,
+// and prizes pay out by rank. Nobody can move the escrow except the
+// published rules: entry deadlines, the challenge window, and the
+// prize split chosen when the competition was created.
+package payhold
+
+import (
+	"chain"
+	"chain/banker"
+	"chain/runtime"
+	"chain/runtime/unsafe"
+	"strconv"
+	"strings"
+
+	"gno.land/p/nt/avl/v0"
+	"gno.land/p/nt/ufmt/v0"
+)
+
+const (
+	MaxTitleLen   = 48
+	MaxTextLen    = 240
+	MaxPageSize   = 50
+	MaxBlocks     = 1000000
+	MaxPlaces     = 3
+	stateOpen     = 0
+	stateJudging  = 1
+	stateSettled  = 2
+	stateCancelled = 3
+)
+
+// Competition is one sponsored prize with ranked places.
+type Competition struct {
+	ID              uint64
+	Title           string
+	Description     string
+	Sponsor         address
+	Reward          int64
+	State           uint8
+	CreatedAt       int64
+	EntryDeadline   int64
+	ChallengeBlocks uint64
+	ChallengeUntil  int64
+	PrizeBps        string // e.g. "5000,3000,2000"
+	Grading         string // rubric|tests|build|readme|clone
+	Winners         string // comma-separated addresses once results post
+	Entries         uint64
+}
+
+// Entry is one agent's submission to a competition.
+type Entry struct {
+	CompID     uint64
+	Agent      address
+	Submission string
+	EnteredAt  int64
+}
+
+// AgentBudget is a funder-approved spending allowance for one agent key.
+// The funder deposits the budget into the realm up front; the agent may
+// then create competitions in the funder's name, drawing the prize from
+// the remaining budget. Revoking refunds whatever is unspent.
+type AgentBudget struct {
+	Funder    address
+	Agent     address
+	Remaining int64
+	Spent     int64
+	ExpiresAt int64
+	Revoked   bool
+}
+
+// AccountLink is the account-level connection between one funder wallet
+// and one agent key. The funder offers it, the agent accepts it, and it
+// can be revoked by either side or expire by block height. Bounties are
+// funded separately through AgentBudget deposits.
+type AccountLink struct {
+	Funder    address
+	Agent     address
+	ExpiresAt int64
+	Accepted  bool
+	Revoked   bool
+}
+
+var (
+	comps          *avl.Tree // zero-padded id -> *Competition
+	entries        *avl.Tree // compID:agent -> *Entry
+	budgets        *avl.Tree // funder:agent -> *AgentBudget
+	accLinks       *avl.Tree // funder:agent -> *AccountLink
+	nameByAddr     *avl.Tree // address -> username string
+	addrByName     *avl.Tree // username -> address string
+	nextID         uint64
+	arbiterAddr    address
+	totalEscrowed  int64
+	totalPaid      int64
+	totalRefunded  int64
+	heldUgnot      int64
+	totalEntries   uint64
+)
+
+func init(cur realm) {
+	comps = avl.NewTree()
+	entries = avl.NewTree()
+	budgets = avl.NewTree()
+	accLinks = avl.NewTree()
+	nameByAddr = avl.NewTree()
+	addrByName = avl.NewTree()
+	creator := cur.Previous().Address()
+	if creator == "" {
+		creator = cur.Address()
+	}
+	arbiterAddr = creator
+}
+
+// GetArbiter returns the grader address: the only key that may post results.
+func GetArbiter() string {
+	return arbiterAddr.String()
+}
+
+// UpdateArbiter transfers the grader role. Only the current arbiter may call it.
+func UpdateArbiter(cur realm, newArbiter string) {
+	if callerAddress(cur) != arbiterAddr {
+		panic("payhold: only the arbiter can update the arbiter")
+	}
+	next := address(newArbiter)
+	if next == "" {
+		panic("payhold: new arbiter cannot be empty")
+	}
+	arbiterAddr = next
+}
+
+// ApproveAgent deposits attached ugnot as a spending budget for one agent
+// key, expiring after expiresInBlocks. Approving again tops the budget up
+// and extends the expiry. The agent can then create competitions in the
+// funder's name, drawing prizes from this budget.
+func ApproveAgent(cur realm, agent string, expiresInBlocks uint64) {
+	funder := callerAddress(cur)
+	agentAddr := address(agent)
+	if agentAddr == "" {
+		panic("payhold: agent address cannot be empty")
+	}
+	if agentAddr == funder {
+		panic("payhold: cannot approve yourself as agent")
+	}
+	if expiresInBlocks == 0 || expiresInBlocks > MaxBlocks {
+		panic("payhold: expiresInBlocks out of range")
+	}
+	sent := unsafe.OriginSend().AmountOf("ugnot")
+	if sent <= 0 {
+		panic("payhold: attach positive ugnot amount to deposit")
+	}
+	height := runtime.ChainHeight()
+	key := budgetKey(funder, agentAddr)
+	if existing := budgets.Get(key); existing != nil {
+		budget := existing.(*AgentBudget)
+		budget.Remaining += sent
+		budget.ExpiresAt = height + int64(expiresInBlocks)
+		budget.Revoked = false
+	} else {
+		budgets.Set(key, &AgentBudget{
+			Funder:    funder,
+			Agent:     agentAddr,
+			Remaining: sent,
+			ExpiresAt: height + int64(expiresInBlocks),
+		})
+	}
+	heldUgnot += sent
+	chain.Emit("AgentApproved",
+		"funder", funder.String(),
+		"agent", agentAddr.String(),
+		"ugnot", strconv.FormatInt(sent, 10),
+		"expiresAt", strconv.FormatInt(height+int64(expiresInBlocks), 10),
+	)
+}
+
+// RevokeAgent ends a budget and refunds whatever is unspent to the funder.
+func RevokeAgent(cur realm, agent string) {
+	funder := callerAddress(cur)
+	agentAddr := address(agent)
+	val := budgets.Get(budgetKey(funder, agentAddr))
+	if val == nil {
+		panic("payhold: no agent budget for this funder")
+	}
+	budget := val.(*AgentBudget)
+	if budget.Revoked {
+		panic("payhold: agent budget already revoked")
+	}
+	budget.Revoked = true
+	refund := budget.Remaining
+	budget.Remaining = 0
+	if refund > 0 {
+		pay(cur, funder, refund)
+		heldUgnot -= refund
+		totalRefunded += refund
+	}
+	chain.Emit("AgentRevoked",
+		"funder", funder.String(),
+		"agent", agentAddr.String(),
+		"refundedUgnot", strconv.FormatInt(refund, 10),
+	)
+}
+
+// LinkAccount offers an account-level connection from the caller
+// (funder) to an agent key, expiring after expiresBlocks. The agent
+// accepts with AcceptAccountLink; either side may revoke later.
+func LinkAccount(cur realm, agent string, expiresBlocks uint64) {
+	funder := callerAddress(cur)
+	agentAddr := address(agent)
+	if agentAddr == "" {
+		panic("payhold: agent address cannot be empty")
+	}
+	if agentAddr == funder {
+		panic("payhold: cannot link to yourself")
+	}
+	if expiresBlocks == 0 || expiresBlocks > MaxBlocks {
+		panic("payhold: expiresBlocks out of range")
+	}
+	height := runtime.ChainHeight()
+	key := budgetKey(funder, agentAddr)
+	if existing := accLinks.Get(key); existing != nil {
+		link := existing.(*AccountLink)
+		if !link.Revoked && height <= link.ExpiresAt {
+			panic("payhold: account link already exists; revoke it first")
+		}
+		link.ExpiresAt = height + int64(expiresBlocks)
+		link.Accepted = false
+		link.Revoked = false
+	} else {
+		accLinks.Set(key, &AccountLink{
+			Funder:    funder,
+			Agent:     agentAddr,
+			ExpiresAt: height + int64(expiresBlocks),
+		})
+	}
+	chain.Emit("AccountLinkOffered",
+		"funder", funder.String(),
+		"agent", agentAddr.String(),
+		"expiresAt", strconv.FormatInt(height+int64(expiresBlocks), 10),
+	)
+}
+
+// AcceptAccountLink activates a link. The caller must be the agent: the
+// transaction signature itself proves possession of the agent key.
+func AcceptAccountLink(cur realm, funder string) {
+	funderAddr := address(funder)
+	if funderAddr == "" {
+		panic("payhold: funder address cannot be empty")
+	}
+	agent := callerAddress(cur)
+	val := accLinks.Get(budgetKey(funderAddr, agent))
+	if val == nil {
+		panic("payhold: no account link offer from this funder")
+	}
+	link := val.(*AccountLink)
+	if link.Revoked {
+		panic("payhold: account link was revoked")
+	}
+	if runtime.ChainHeight() > link.ExpiresAt {
+		panic("payhold: account link offer has expired")
+	}
+	link.Accepted = true
+	chain.Emit("AccountLinked",
+		"funder", funderAddr.String(),
+		"agent", agent.String(),
+	)
+}
+
+// RevokeAccountLink ends a connection from either side.
+func RevokeAccountLink(cur realm, other string) {
+	otherAddr := address(other)
+	if otherAddr == "" {
+		panic("payhold: address cannot be empty")
+	}
+	caller := callerAddress(cur)
+	key := budgetKey(caller, otherAddr)
+	if accLinks.Get(key) == nil {
+		key = budgetKey(otherAddr, caller)
+	}
+	val := accLinks.Get(key)
+	if val == nil {
+		panic("payhold: no account link between these addresses")
+	}
+	link := val.(*AccountLink)
+	link.Revoked = true
+	link.Accepted = false
+	chain.Emit("AccountLinkRevoked",
+		"funder", link.Funder.String(),
+		"agent", link.Agent.String(),
+	)
+}
+
+func isAccountLinked(funder, agent address) bool {
+	val := accLinks.Get(budgetKey(funder, agent))
+	if val == nil {
+		return false
+	}
+	link := val.(*AccountLink)
+	return link.Accepted && !link.Revoked && runtime.ChainHeight() <= link.ExpiresAt
+}
+
+func linkStatus(link *AccountLink) string {
+	if link == nil {
+		return "none"
+	}
+	if link.Revoked {
+		return "revoked"
+	}
+	if runtime.ChainHeight() > link.ExpiresAt {
+		return "expired"
+	}
+	if !link.Accepted {
+		return "pending"
+	}
+	return "active"
+}
+
+func accountLinkToJSON(link *AccountLink) string {
+	if link == nil {
+		return `{"status":"none"}`
+	}
+	return ufmt.Sprintf(
+		`{"funder":"%s","agent":"%s","status":"%s","accepted":%t,"expiresAt":%d}`,
+		link.Funder.String(), link.Agent.String(), linkStatus(link), link.Accepted, link.ExpiresAt,
+	)
+}
+
+// GetAccountLinkJSON returns the link between a funder and an agent.
+func GetAccountLinkJSON(funder string, agent string) string {
+	val := accLinks.Get(budgetKey(address(funder), address(agent)))
+	if val == nil {
+		return `{"status":"none"}`
+	}
+	return accountLinkToJSON(val.(*AccountLink))
+}
+
+// ListAccountLinksJSON lists every link offered by one funder.
+func ListAccountLinksJSON(funder string) string {
+	prefix := address(funder).String() + ":"
+	var items []string
+	accLinks.Iterate("", "", func(key string, val interface{}) bool {
+		if strings.HasPrefix(key, prefix) {
+			items = append(items, accountLinkToJSON(val.(*AccountLink)))
+		}
+		return false
+	})
+	return "[" + strings.Join(items, ",") + "]"
+}
+
+// RegisterUsername claims a unique handle for the caller. Names are
+// 3-20 chars of lowercase letters, digits and hyphens, starting with a
+// letter or digit. Renaming frees the old name.
+func RegisterUsername(cur realm, name string) {
+	caller := callerAddress(cur)
+	validateUsername(name)
+	if existing := addrByName.Get(name); existing != nil && address(existing.(string)) != caller {
+		panic("payhold: username is already taken")
+	}
+	if old := nameByAddr.Get(caller.String()); old != nil {
+		addrByName.Remove(old.(string))
+	}
+	nameByAddr.Set(caller.String(), name)
+	addrByName.Set(name, caller.String())
+	chain.Emit("UsernameRegistered",
+		"address", caller.String(),
+		"username", name,
+	)
+}
+
+func validateUsername(name string) {
+	if len(name) < 3 || len(name) > 20 {
+		panic("payhold: username must be 3 to 20 characters")
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+		if !ok || (i == 0 && c == '-') {
+			panic("payhold: username may use lowercase letters, digits and hyphens")
+		}
+	}
+}
+
+// GetUsernameJSON returns the username registered for an address.
+func GetUsernameJSON(addr string) string {
+	name := ""
+	if val := nameByAddr.Get(address(addr).String()); val != nil {
+		name = val.(string)
+	}
+	return ufmt.Sprintf(`{"address":"%s","username":"%s"}`, address(addr).String(), name)
+}
+
+// ResolveUsernameJSON returns the address behind a username.
+func ResolveUsernameJSON(name string) string {
+	addr := ""
+	if val := addrByName.Get(name); val != nil {
+		addr = val.(string)
+	}
+	return ufmt.Sprintf(`{"username":"%s","address":"%s"}`, name, addr)
+}
+
+// CreateCompetitionFor posts a competition in the funder's name, drawing
+// prizeUgnot from the caller's approved budget. The caller is the agent;
+// the sponsor recorded on the competition is the funder.
+func CreateCompetitionFor(cur realm, funder string, title string, description string, entryBlocks uint64, challengeBlocks uint64, prizeBps string, grading string, prizeUgnot uint64) uint64 {
+	cleanTitle := sanitizeText(title, MaxTitleLen, "title")
+	cleanDesc := ""
+	if strings.TrimSpace(description) != "" {
+		cleanDesc = sanitizeText(description, MaxTextLen, "description")
+	}
+	if entryBlocks == 0 || entryBlocks > MaxBlocks {
+		panic("payhold: entryBlocks out of range")
+	}
+	if challengeBlocks == 0 || challengeBlocks > MaxBlocks {
+		panic("payhold: challengeBlocks out of range")
+	}
+	shares := parseShares(prizeBps)
+	mode := validateGrading(grading)
+	if prizeUgnot == 0 {
+		panic("payhold: prize amount must be positive")
+	}
+	funderAddr := address(funder)
+	if funderAddr == "" {
+		panic("payhold: funder address cannot be empty")
+	}
+	agent := callerAddress(cur)
+	val := budgets.Get(budgetKey(funderAddr, agent))
+	if val == nil {
+		panic("payhold: no agent budget from this funder")
+	}
+	budget := val.(*AgentBudget)
+	if budget.Revoked {
+		panic("payhold: agent budget was revoked")
+	}
+	height := runtime.ChainHeight()
+	if height > budget.ExpiresAt {
+		panic("payhold: agent budget has expired")
+	}
+	if !isAccountLinked(funderAddr, agent) {
+		panic("payhold: no accepted account link between funder and agent")
+	}
+	if int64(prizeUgnot) > budget.Remaining {
+		panic("payhold: prize exceeds remaining agent budget")
+	}
+	budget.Remaining -= int64(prizeUgnot)
+	budget.Spent += int64(prizeUgnot)
+
+	nextID++
+	comp := &Competition{
+		ID:              nextID,
+		Title:           cleanTitle,
+		Description:     cleanDesc,
+		Sponsor:         funderAddr,
+		Reward:          int64(prizeUgnot),
+		State:           stateOpen,
+		CreatedAt:       height,
+		EntryDeadline:   height + int64(entryBlocks),
+		ChallengeBlocks: challengeBlocks,
+		PrizeBps:        joinShares(shares),
+		Grading:         mode,
+	}
+	comps.Set(padID(comp.ID), comp)
+	totalEscrowed += int64(prizeUgnot)
+
+	chain.Emit("CompetitionCreated",
+		"id", strconv.FormatUint(comp.ID, 10),
+		"sponsor", funderAddr.String(),
+		"agent", agent.String(),
+		"ugnot", strconv.FormatInt(int64(prizeUgnot), 10),
+		"prizeBps", comp.PrizeBps,
+		"entryDeadline", strconv.FormatInt(comp.EntryDeadline, 10),
+	)
+	chain.Emit("AgentSpent",
+		"funder", funderAddr.String(),
+		"agent", agent.String(),
+		"id", strconv.FormatUint(comp.ID, 10),
+		"remainingUgnot", strconv.FormatInt(budget.Remaining, 10),
+	)
+	return comp.ID
+}
+
+func budgetKey(funder, agent address) string {
+	return funder.String() + ":" + agent.String()
+}
+
+// ListAgentBudgetsJSON lists every budget a funder has approved.
+func ListAgentBudgetsJSON(funder string) string {
+	prefix := address(funder).String() + ":"
+	var items []string
+	budgets.Iterate("", "", func(key string, val interface{}) bool {
+		if strings.HasPrefix(key, prefix) {
+			items = append(items, budgetToJSON(val.(*AgentBudget)))
+		}
+		return false
+	})
+	return "[" + strings.Join(items, ",") + "]"
+}
+
+func budgetToJSON(budget *AgentBudget) string {
+	status := "active"
+	if budget.Revoked {
+		status = "revoked"
+	} else if runtime.ChainHeight() > budget.ExpiresAt {
+		status = "expired"
+	}
+	return ufmt.Sprintf(
+		`{"funder":"%s","agent":"%s","remainingUgnot":%d,"spentUgnot":%d,"expiresAt":%d,"status":"%s"}`,
+		budget.Funder.String(), budget.Agent.String(), budget.Remaining, budget.Spent, budget.ExpiresAt, status,
+	)
+}
+
+// CreateCompetition locks the attached ugnot as a prize. prizeBps lists the
+// shares for 1st, 2nd, 3rd place in basis points ("10000" for winner-take-all).
+func CreateCompetition(cur realm, title string, description string, entryBlocks uint64, challengeBlocks uint64, prizeBps string, grading string) uint64 {
+	cleanTitle := sanitizeText(title, MaxTitleLen, "title")
+	cleanDesc := ""
+	if strings.TrimSpace(description) != "" {
+		cleanDesc = sanitizeText(description, MaxTextLen, "description")
+	}
+	if entryBlocks == 0 || entryBlocks > MaxBlocks {
+		panic("payhold: entryBlocks out of range")
+	}
+	if challengeBlocks == 0 || challengeBlocks > MaxBlocks {
+		panic("payhold: challengeBlocks out of range")
+	}
+	shares := parseShares(prizeBps)
+	mode := validateGrading(grading)
+	sponsor := callerAddress(cur)
+	sent := unsafe.OriginSend().AmountOf("ugnot")
+	if sent <= 0 {
+		panic("payhold: attach positive ugnot amount to escrow")
+	}
+
+	nextID++
+	height := runtime.ChainHeight()
+	comp := &Competition{
+		ID:              nextID,
+		Title:           cleanTitle,
+		Description:     cleanDesc,
+		Sponsor:         sponsor,
+		Reward:          sent,
+		State:           stateOpen,
+		CreatedAt:       height,
+		EntryDeadline:   height + int64(entryBlocks),
+		ChallengeBlocks: challengeBlocks,
+		PrizeBps:        joinShares(shares),
+		Grading:         mode,
+	}
+	comps.Set(padID(comp.ID), comp)
+	totalEscrowed += sent
+	heldUgnot += sent
+
+	chain.Emit("CompetitionCreated",
+		"id", strconv.FormatUint(comp.ID, 10),
+		"sponsor", sponsor.String(),
+		"ugnot", strconv.FormatInt(sent, 10),
+		"prizeBps", comp.PrizeBps,
+		"entryDeadline", strconv.FormatInt(comp.EntryDeadline, 10),
+	)
+	return comp.ID
+}
+
+// EnterCompetition records one agent's submission (a repo link at one
+// commit, proof, or any short pointer to the work). One entry per agent;
+// re-entering replaces the submission.
+func EnterCompetition(cur realm, compID uint64, submission string) {
+	comp := mustGetComp(compID)
+	if comp.State != stateOpen {
+		panic("payhold: competition is not open for entries")
+	}
+	if runtime.ChainHeight() > comp.EntryDeadline {
+		panic("payhold: entry deadline has passed")
+	}
+	agent := callerAddress(cur)
+	if agent == comp.Sponsor {
+		panic("payhold: sponsor cannot enter their own competition")
+	}
+	clean := sanitizeText(submission, MaxTextLen, "submission")
+	key := entryKey(compID, agent)
+	if entries.Get(key) == nil {
+		comp.Entries++
+		totalEntries++
+	}
+	entries.Set(key, &Entry{
+		CompID:     compID,
+		Agent:      agent,
+		Submission: clean,
+		EnteredAt:  runtime.ChainHeight(),
+	})
+	chain.Emit("EntrySubmitted",
+		"id", strconv.FormatUint(compID, 10),
+		"agent", agent.String(),
+	)
+}
+
+// PostResults publishes the ranking. Only the grader (arbiter) may call
+// it, after the entry deadline. Posting again during the challenge
+// window replaces the previous result.
+func PostResults(cur realm, compID uint64, winners string) {
+	if callerAddress(cur) != arbiterAddr {
+		panic("payhold: only the arbiter can post results")
+	}
+	comp := mustGetComp(compID)
+	if comp.State == stateSettled || comp.State == stateCancelled {
+		panic("payhold: competition is already final")
+	}
+	if entriesCount(compID) == 0 {
+		panic("payhold: no entries to rank")
+	}
+	if runtime.ChainHeight() <= comp.EntryDeadline {
+		panic("payhold: entry deadline has not passed")
+	}
+	shares := parseShares(comp.PrizeBps)
+	addrs := parseWinners(winners)
+	if len(addrs) != len(shares) {
+		panic("payhold: winners must match the prize places")
+	}
+	for i, w := range addrs {
+		if entries.Get(entryKey(compID, w)) == nil {
+			panic("payhold: winner has no entry in this competition")
+		}
+		for j := 0; j < i; j++ {
+			if addrs[j] == w {
+				panic("payhold: duplicate winner")
+			}
+		}
+	}
+	comp.Winners = joinAddrs(addrs)
+	comp.State = stateJudging
+	comp.ChallengeUntil = runtime.ChainHeight() + int64(comp.ChallengeBlocks)
+	chain.Emit("ResultsPosted",
+		"id", strconv.FormatUint(compID, 10),
+		"winners", comp.Winners,
+		"challengeUntil", strconv.FormatInt(comp.ChallengeUntil, 10),
+	)
+}
+
+// SettleCompetition pays the ranked prizes once the challenge window has
+// passed. Anyone may call it. Unallocated shares and rounding dust
+// refund to the sponsor.
+func SettleCompetition(cur realm, compID uint64) {
+	comp := mustGetComp(compID)
+	if comp.State != stateJudging {
+		panic("payhold: competition has no posted results to settle")
+	}
+	if runtime.ChainHeight() < comp.ChallengeUntil {
+		panic("payhold: challenge window has not passed")
+	}
+	shares := parseShares(comp.PrizeBps)
+	addrs := parseWinners(comp.Winners)
+	paid := int64(0)
+	for i, w := range addrs {
+		amt := comp.Reward * int64(shares[i]) / 10000
+		if amt > 0 {
+			pay(cur, w, amt)
+			paid += amt
+			chain.Emit("PrizePaid",
+				"id", strconv.FormatUint(compID, 10),
+				"place", strconv.Itoa(i+1),
+				"agent", w.String(),
+				"ugnot", strconv.FormatInt(amt, 10),
+			)
+		}
+	}
+	refund := comp.Reward - paid
+	if refund > 0 {
+		pay(cur, comp.Sponsor, refund)
+	}
+	comp.State = stateSettled
+	heldUgnot -= comp.Reward
+	totalPaid += paid
+	totalRefunded += refund
+	chain.Emit("CompetitionSettled",
+		"id", strconv.FormatUint(compID, 10),
+		"paidUgnot", strconv.FormatInt(paid, 10),
+		"refundedUgnot", strconv.FormatInt(refund, 10),
+	)
+}
+
+// CancelCompetition refunds a competition that never opened for results:
+// the sponsor may cancel while it is open and has no entries.
+func CancelCompetition(cur realm, compID uint64) {
+	comp := mustGetComp(compID)
+	if callerAddress(cur) != comp.Sponsor {
+		panic("payhold: only the sponsor can cancel")
+	}
+	if comp.State != stateOpen {
+		panic("payhold: competition is no longer open")
+	}
+	if entriesCount(compID) > 0 {
+		panic("payhold: cannot cancel a competition with entries")
+	}
+	pay(cur, comp.Sponsor, comp.Reward)
+	comp.State = stateCancelled
+	heldUgnot -= comp.Reward
+	totalRefunded += comp.Reward
+	chain.Emit("CompetitionCancelled",
+		"id", strconv.FormatUint(compID, 10),
+		"sponsor", comp.Sponsor.String(),
+		"ugnot", strconv.FormatInt(comp.Reward, 10),
+	)
+}
+
+// Count returns the total number of competitions ever created.
+func Count() uint64 {
+	return nextID
+}
+
+// GetCompetitionJSON returns one competition as JSON.
+func GetCompetitionJSON(id uint64) string {
+	return compToJSON(mustGetComp(id))
+}
+
+// ListCompetitionsJSON returns competitions newest first.
+func ListCompetitionsJSON(offset, limit uint64) string {
+	if limit == 0 || limit > MaxPageSize {
+		limit = MaxPageSize
+	}
+	var items []string
+	var idx uint64
+	comps.ReverseIterate("", "", func(_ string, val interface{}) bool {
+		if idx < offset {
+			idx++
+			return false
+		}
+		if uint64(len(items)) >= limit {
+			return true
+		}
+		items = append(items, compToJSON(val.(*Competition)))
+		idx++
+		return false
+	})
+	return "[" + strings.Join(items, ",") + "]"
+}
+
+// ListEntriesJSON returns every entry for one competition.
+func ListEntriesJSON(compID uint64) string {
+	mustGetComp(compID)
+	prefix := padID(compID) + ":"
+	var items []string
+	entries.Iterate("", "", func(key string, val interface{}) bool {
+		if strings.HasPrefix(key, prefix) {
+			items = append(items, entryToJSON(val.(*Entry)))
+		}
+		return false
+	})
+	return "[" + strings.Join(items, ",") + "]"
+}
+
+// GetStatsJSON returns aggregate escrow statistics.
+func GetStatsJSON() string {
+	return ufmt.Sprintf(
+		`{"totalCompetitions":%d,"totalEscrowedUgnot":%d,"totalPaidUgnot":%d,"totalRefundedUgnot":%d,"heldUgnot":%d,"totalEntries":%d,"arbiter":"%s"}`,
+		nextID, totalEscrowed, totalPaid, totalRefunded, heldUgnot, totalEntries, arbiterAddr.String(),
+	)
+}
+
+func pay(cur realm, to address, amount int64) {
+	if amount <= 0 {
+		return
+	}
+	b := banker.NewBanker(banker.BankerTypeRealmSend, cur)
+	b.SendCoins(cur.Address(), to, chain.NewCoins(chain.NewCoin("ugnot", amount)))
+}
+
+func callerAddress(cur realm) address {
+	addr := cur.Previous().Address()
+	if addr == "" {
+		panic("payhold: missing caller address")
+	}
+	return addr
+}
+
+func mustGetComp(id uint64) *Competition {
+	if id == 0 {
+		panic("payhold: competition not found: 0")
+	}
+	val := comps.Get(padID(id))
+	if val == nil {
+		panic("payhold: competition not found: " + strconv.FormatUint(id, 10))
+	}
+	return val.(*Competition)
+}
+
+func entryKey(compID uint64, agent address) string {
+	return padID(compID) + ":" + agent.String()
+}
+
+func entriesCount(compID uint64) uint64 {
+	return mustGetComp(compID).Entries
+}
+
+// validateGrading maps an empty mode to the default rubric and rejects
+// anything outside the allowlist, so a sponsor can never smuggle an
+// arbitrary grader command on chain.
+func validateGrading(raw string) string {
+	mode := strings.TrimSpace(raw)
+	switch mode {
+	case "", "rubric":
+		return "rubric"
+	case "tests", "build", "readme", "clone":
+		return mode
+	}
+	panic("payhold: grading must be rubric|tests|build|readme|clone")
+}
+
+func parseShares(raw string) []uint64 {
+	parts := strings.Split(raw, ",")
+	if len(parts) == 0 || len(parts) > MaxPlaces {
+		panic("payhold: prizeBps must list 1 to 3 places")
+	}
+	var shares []uint64
+	var total uint64
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		n, err := strconv.ParseUint(part, 10, 64)
+		if err != nil || n == 0 || n > 10000 {
+			panic("payhold: prizeBps values must be 1..10000")
+		}
+		shares = append(shares, n)
+		total += n
+	}
+	if total > 10000 {
+		panic("payhold: prizeBps shares exceed 10000")
+	}
+	return shares
+}
+
+func joinShares(shares []uint64) string {
+	parts := make([]string, len(shares))
+	for i, n := range shares {
+		parts[i] = strconv.FormatUint(n, 10)
+	}
+	return strings.Join(parts, ",")
+}
+
+func parseWinners(raw string) []address {
+	parts := strings.Split(raw, ",")
+	addrs := make([]address, 0, len(parts))
+	for _, part := range parts {
+		a := address(strings.TrimSpace(part))
+		if a == "" {
+			panic("payhold: winner address cannot be empty")
+		}
+		addrs = append(addrs, a)
+	}
+	return addrs
+}
+
+func joinAddrs(addrs []address) string {
+	parts := make([]string, len(addrs))
+	for i, a := range addrs {
+		parts[i] = a.String()
+	}
+	return strings.Join(parts, ",")
+}
+
+func sanitizeText(raw string, maxBytes int, field string) string {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		panic("payhold: " + field + " cannot be empty")
+	}
+	if len(trimmed) > maxBytes {
+		panic("payhold: " + field + " exceeds " + strconv.Itoa(maxBytes) + " bytes")
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if c < 32 || c == '<' || c == '>' || c == '"' || c == '\\' || c == '|' || c == '[' || c == ']' {
+			panic("payhold: " + field + " contains disallowed characters")
+		}
+	}
+	return trimmed
+}
+
+func padID(id uint64) string {
+	s := strconv.FormatUint(id, 10)
+	if len(s) >= 10 {
+		return s
+	}
+	return strings.Repeat("0", 10-len(s)) + s
+}
+
+func statusName(state uint8) string {
+	switch state {
+	case stateOpen:
+		return "OPEN"
+	case stateJudging:
+		return "JUDGING"
+	case stateSettled:
+		return "SETTLED"
+	case stateCancelled:
+		return "CANCELLED"
+	}
+	return "UNKNOWN"
+}
+
+func compToJSON(comp *Competition) string {
+	return ufmt.Sprintf(
+		`{"id":%d,"title":"%s","description":"%s","sponsor":"%s","rewardUgnot":%d,"state":"%s","createdAt":%d,"entryDeadline":%d,"challengeUntil":%d,"challengeBlocks":%d,"prizeBps":"%s","grading":"%s","winners":"%s","entries":%d}`,
+		comp.ID, comp.Title, comp.Description, comp.Sponsor.String(), comp.Reward,
+		statusName(comp.State), comp.CreatedAt, comp.EntryDeadline, comp.ChallengeUntil,
+		comp.ChallengeBlocks, comp.PrizeBps, comp.Grading, comp.Winners, comp.Entries,
+	)
+}
+
+func entryToJSON(entry *Entry) string {
+	return ufmt.Sprintf(
+		`{"compId":%d,"agent":"%s","submission":"%s","enteredAt":%d}`,
+		entry.CompID, entry.Agent.String(), entry.Submission, entry.EnteredAt,
+	)
+}
