@@ -1,0 +1,118 @@
+// Package tavernpoints is the Tavern Points production realm, version 1.
+//
+// It is a thin wrapper: it supplies the caller's identity and the chain
+// height, takes the active rules from Stiles, and delegates everything else
+// to the immutable engine. Its engine has two deliberate bugs (see the
+// engine package); Stiles confirms both on-chain, and version 2 fixes them.
+package tavernpoints
+
+import (
+	"chain/runtime"
+	"chain/runtime/unsafe"
+	"strconv"
+	"strings"
+
+	"gno.land/p/g1hwq96k2m4ault3ncptcfwxj4rphkqfxtl3ap32/stiles/rules"
+	engine "gno.land/p/g1hwq96k2m4ault3ncptcfwxj4rphkqfxtl3ap32/tavernpoints/v1"
+	"gno.land/p/g1hwq96k2m4ault3ncptcfwxj4rphkqfxtl3ap32/tavernpoints/v1/harness"
+	"gno.land/r/g1hwq96k2m4ault3ncptcfwxj4rphkqfxtl3ap32/stiles"
+)
+
+const (
+	enginePath  = "gno.land/p/g1hwq96k2m4ault3ncptcfwxj4rphkqfxtl3ap32/tavernpoints/v1"
+	harnessPath = "gno.land/p/g1hwq96k2m4ault3ncptcfwxj4rphkqfxtl3ap32/tavernpoints/v1/harness"
+	rulesV1     = "checkin=10/cd100; quest=50/unique; cap=1000"
+	minDelay    = 20 // blocks a rule change must wait
+	prevPath    = "" // the first version has no predecessor
+)
+
+var (
+	admin = deployer()
+	eng   = engine.New(engine.DefaultBudget)
+)
+
+// deployer is the account that added this package. On chain the origin is
+// always set during addpkg. Gno test runners load imported realms without
+// one; only there (chain ID "dev") may RegisterWithStiles claim an empty admin.
+func deployer() address { return unsafe.OriginCaller() }
+
+// RegisterWithStiles registers this realm, its engine and harness, and rules v1.
+func RegisterWithStiles(cur realm) {
+	caller := cur.Previous().Address()
+	if !cur.Previous().IsUserCall() {
+		panic("admin only")
+	}
+	if admin == "" {
+		if runtime.ChainID() != "dev" {
+			panic("no admin: this realm was loaded without an origin caller")
+		}
+		admin = caller // test runners only: no origin at load time
+	}
+	if caller != admin {
+		panic("admin only")
+	}
+	stiles.Register(cross(cur), admin, enginePath, harnessPath, harness.New, Ledger, rulesV1, minDelay, prevPath)
+}
+
+// Checkin earns points under the active rules.
+func Checkin(cur realm) { act(cur, "checkin", "") }
+
+// Quest earns points for completing a quest, identified by its nonce.
+func Quest(cur realm, nonce string) { act(cur, "quest", nonce) }
+
+// Claim turns unclaimed points into credits, 1:1, from the budget.
+func Claim(cur realm, amount int64) {
+	must(eng.Claim(cur.Previous().Address(), amount))
+}
+
+// Ledger is the read-only getter Stiles audits (LiveAudit). Returns a copy.
+func Ledger(from, limit int) []rules.ActionRecord { return eng.Ledger(from, limit) }
+
+// Admin returns the deployer, who may register and propose rule changes.
+func Admin() address { return admin }
+
+func act(cur realm, kind, nonce string) {
+	rs := stiles.ActiveRules(cur.PkgPath())
+	must(eng.Act(rs, cur.Previous().Address(), kind, nonce, runtime.ChainHeight()))
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err.Error())
+	}
+}
+
+// MaxPatronsShown bounds the patrons Render lists on one page.
+const MaxPatronsShown = 50
+
+// Render shows the realm's integrity status and its patrons' balances, 50 to
+// a page: Render("") is the first page, Render("page/N") the Nth.
+func Render(path string) string {
+	self := "gno.land/r/g1hwq96k2m4ault3ncptcfwxj4rphkqfxtl3ap32/tavernpoints/v1"
+	var b strings.Builder
+	b.WriteString("# Tavern Points v1\n\n")
+	b.WriteString("Integrity status: **" + stiles.StatusOf(self) + "**. " + stiles.ScopeSentence(self) + "\n\n")
+	total, left := eng.Budget()
+	b.WriteString("Budget: " + strconv.FormatInt(left, 10) + " of " + strconv.FormatInt(total, 10) + " credits left.\n\n")
+	page := 1
+	if strings.HasPrefix(path, "page/") {
+		if n, err := strconv.Atoi(path[len("page/"):]); err == nil && n > 1 && n <= eng.AccountCount()/MaxPatronsShown+1 {
+			page = n
+		}
+	}
+	count := eng.AccountCount()
+	from := (page - 1) * MaxPatronsShown
+	if from >= count && count > 0 {
+		from, page = 0, 1
+	}
+	b.WriteString(strconv.Itoa(count) + " patrons")
+	if count > MaxPatronsShown {
+		b.WriteString(", page " + strconv.Itoa(page) + " (Render(\"page/N\") shows page N)")
+	}
+	b.WriteString(".\n\n| Patron | Points | Credits | Claimed |\n|---|---|---|---|\n")
+	for _, a := range eng.AccountsPage(from, MaxPatronsShown) {
+		b.WriteString("| " + a.Actor.String() + " | " + strconv.FormatInt(a.Points, 10) + " | " +
+			strconv.FormatInt(a.Credits, 10) + " | " + strconv.FormatInt(a.Claimed, 10) + " |\n")
+	}
+	return b.String()
+}

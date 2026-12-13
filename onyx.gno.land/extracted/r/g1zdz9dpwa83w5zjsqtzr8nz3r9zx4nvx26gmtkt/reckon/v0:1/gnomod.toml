@@ -1,0 +1,5 @@
+# A public realm is importable by other realms, which is the point of the
+# exported Value and SheetJSON reads. The cost is that a successful public
+# deploy locks the path: a later fix needs a new module path, such as v1.
+module = "gno.land/r/g1zdz9dpwa83w5zjsqtzr8nz3r9zx4nvx26gmtkt/reckon/v0"
+gno    = "0.9"

@@ -1,0 +1,6 @@
+module = "gno.land/r/g1yc95p4efr5uszllnf8wlnp4l3dchlw8qtnzz4h/riddle"
+
+gno = "0.9"
+
+[addpkg]
+  creator = "g1yc95p4efr5uszllnf8wlnp4l3dchlw8qtnzz4h"
