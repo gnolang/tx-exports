@@ -1,0 +1,4 @@
+# Local test path. Before deploying, replace with:
+#   gno.land/r/g1smgcthnuu7fcypxu5msyut3dkkjnw8mu5cqr57/agentescrow
+module = "gno.land/r/g1smgcthnuu7fcypxu5msyut3dkkjnw8mu5cqr57/agentescrow"
+gno = "0.9"

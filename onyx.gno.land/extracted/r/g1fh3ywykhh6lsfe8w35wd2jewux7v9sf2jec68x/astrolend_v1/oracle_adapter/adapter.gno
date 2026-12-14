@@ -1,0 +1,321 @@
+// Package oracle_adapter bridges AstroLend's immutable core_v1 to AstroOracle v2
+// (oracle_v2 + por_v2), enforcing Decimals == 8, Price > 0, fresh Ed25519 verification,
+// GNO-C4 stateless deviation guards, fixed-peg + depeg guards for Phase 1 aUSD,
+// Oracle Safe Mode, and por_v2 bridge circuit breakers.
+package oracle_adapter
+
+import (
+	"chain"
+	"strconv"
+	"strings"
+	"time"
+
+	"gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/types_v2"
+	"gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/interfaces"
+	"gno.land/p/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/types"
+	"gno.land/p/nt/avl/v0"
+	"gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/oracle_v2"
+	"gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrooracle/por_v2"
+	"gno.land/r/g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x/astrolend_v1/core_v1"
+)
+
+const (
+	DefaultInitialAdmin     = address("g1fh3ywykhh6lsfe8w35wd2jewux7v9sf2jec68x")
+	DefaultMaxAgeSec        = int64(60)
+	DefaultSafeModeStaleSec = int64(3_600)
+	DefaultMinGuardUSD8     = uint64(98_500_000) // $0.985 depeg guard floor
+)
+
+type FeedPolicy struct {
+	FeedID           string
+	MaxAgeSec        int64
+	SafeModeStaleSec int64
+	MaxDevOverrideBp uint64
+	FixedUSD8        uint64 // > 0 for fixed-peg Phase 1 AUSD/USD (100_000_000)
+	DepegGuardFeedID string // optional external feed e.g. "USDC/USD"
+	MinDepegGuard8   uint64 // minimum USD8 floor for DepegGuardFeedID
+}
+
+type astroOracle struct{}
+
+var (
+	selfAddr  address
+	admin     address
+	guardian  address
+	paused    bool
+	policies  avl.Tree // feedID -> *FeedPolicy
+	feedOrder []string
+)
+
+func init(cur realm) {
+	selfAddr = cur.Address()
+	deployer := cur.Previous().Address()
+	if !deployer.IsValid() {
+		deployer = DefaultInitialAdmin
+	}
+	admin = deployer
+	guardian = deployer
+}
+
+func assertAdmin(cur realm) {
+	if cur.Previous().Address() != admin {
+		panic(types.ErrUnauthorized)
+	}
+}
+
+func assertAdminOrGuardian(cur realm) {
+	caller := cur.Previous().Address()
+	if caller != admin && caller != guardian {
+		panic(types.ErrUnauthorized)
+	}
+}
+
+func Address() address { return selfAddr }
+func Admin() address   { return admin }
+
+func SetGuardian(cur realm, g address) {
+	assertAdmin(cur)
+	if !g.IsValid() {
+		panic(types.ErrInvalidConfig)
+	}
+	guardian = g
+}
+
+func SetPaused(cur realm, p bool) {
+	assertAdminOrGuardian(cur)
+	paused = p
+	chain.Emit("OracleAdapterPaused", "paused", strconv.FormatBool(p))
+}
+
+func savePolicy(feedID string, pol *FeedPolicy) {
+	if !policies.Has(feedID) {
+		feedOrder = append(feedOrder, feedID)
+	}
+	policies.Set(feedID, pol)
+}
+
+func ConfigureFeed(cur realm, feedID string, maxAgeSec, safeModeStaleSec int64, maxDevOverrideBp uint64) {
+	assertAdmin(cur)
+	if feedID == "" || maxAgeSec <= 0 || safeModeStaleSec <= 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	pol := &FeedPolicy{
+		FeedID:           feedID,
+		MaxAgeSec:        maxAgeSec,
+		SafeModeStaleSec: safeModeStaleSec,
+		MaxDevOverrideBp: maxDevOverrideBp,
+	}
+	savePolicy(feedID, pol)
+}
+
+func ConfigureFixedPegFeed(cur realm, feedID string, fixedUSD8 uint64, guardFeedID string, minGuardUSD8 uint64) {
+	assertAdmin(cur)
+	if feedID == "" || fixedUSD8 == 0 {
+		panic(types.ErrInvalidConfig)
+	}
+	pol := &FeedPolicy{
+		FeedID:           feedID,
+		MaxAgeSec:        DefaultMaxAgeSec,
+		SafeModeStaleSec: DefaultSafeModeStaleSec,
+		FixedUSD8:        fixedUSD8,
+		DepegGuardFeedID: guardFeedID,
+		MinDepegGuard8:   minGuardUSD8,
+	}
+	savePolicy(feedID, pol)
+}
+
+func RegisterInCore(cur realm, oracleID string) {
+	assertAdmin(cur)
+	core_v1.RegisterOracle(cross(cur), oracleID, &astroOracle{})
+}
+
+func OracleHandle() interfaces.PriceOracle { return &astroOracle{} }
+
+func getPolicy(feedID string) *FeedPolicy {
+	v := policies.Get(feedID)
+	if v == nil {
+		return &FeedPolicy{
+			FeedID:           feedID,
+			MaxAgeSec:        DefaultMaxAgeSec,
+			SafeModeStaleSec: DefaultSafeModeStaleSec,
+		}
+	}
+	return v.(*FeedPolicy)
+}
+
+func checkPriceFormat(pd types_v2.PriceData) bool {
+	return pd.Decimals == 8 && pd.Price > 0 && pd.Timestamp > 0
+}
+
+func verifySingleFeed(cur realm, feedID, obs string) (uint64, bool) {
+	pol := getPolicy(feedID)
+	now := time.Now().Unix()
+
+	if pol.FixedUSD8 > 0 {
+		if pol.DepegGuardFeedID != "" {
+			var gp uint64
+			var gOk bool
+			if obs != "" {
+				gp, gOk = verifyOracleFeed(cur, pol.DepegGuardFeedID, obs, DefaultMaxAgeSec, pol.MaxDevOverrideBp, now)
+			} else {
+				pd, err := oracle_v2.GetLatestPrice(pol.DepegGuardFeedID)
+				if err == nil && checkPriceFormat(pd) && now-pd.Timestamp <= pol.SafeModeStaleSec {
+					gp, gOk = pd.Price, true
+				}
+			}
+			if !gOk || (pol.MinDepegGuard8 > 0 && gp < pol.MinDepegGuard8) {
+				return 0, false
+			}
+		}
+		return pol.FixedUSD8, true
+	}
+
+	return verifyOracleFeed(cur, feedID, obs, pol.MaxAgeSec, pol.MaxDevOverrideBp, now)
+}
+
+func verifyOracleFeed(cur realm, feedID, obs string, maxAgeSec int64, devOverride uint64, now int64) (uint64, bool) {
+	if paused || oracle_v2.IsPaused() {
+		return 0, false
+	}
+	if obs == "" {
+		pd, err := oracle_v2.GetLatestPrice(feedID)
+		if err != nil || !checkPriceFormat(pd) {
+			return 0, false
+		}
+		if now > pd.Timestamp && now-pd.Timestamp > maxAgeSec {
+			return 0, false
+		}
+		return pd.Price, true
+	}
+
+	prev, prevErr := oracle_v2.GetLatestPrice(feedID)
+	pd, err := oracle_v2.VerifyAndUpdateIfNewer(cross(cur), feedID, obs, 0, maxAgeSec)
+	if err != nil || !checkPriceFormat(pd) {
+		return 0, false
+	}
+	// GNO-C4 stateless deviation guard when oracle_v2 returns RoundID == 0
+	if pd.RoundID == 0 && prevErr == nil && prev.Price > 0 {
+		if pd.Timestamp < prev.Timestamp {
+			return 0, false
+		}
+		maxDev := devOverride
+		if maxDev == 0 {
+			eff, effErr := oracle_v2.EffectiveMaxDeviationBps(feedID, now)
+			if effErr == nil {
+				maxDev = eff
+			}
+		}
+		if maxDev > 0 && types_v2.DeviationBps(prev.Price, pd.Price) > maxDev {
+			return 0, false
+		}
+	}
+	return pd.Price, true
+}
+
+func splitObsPair(packedObs string) (string, string) {
+	idx := strings.Index(packedObs, "||")
+	if idx < 0 {
+		return packedObs, ""
+	}
+	return packedObs[:idx], packedObs[idx+2:]
+}
+
+func (a *astroOracle) GetPriceUSD8(cur realm, collFeedID, loanFeedID, packedObs string) (uint64, uint64, bool) {
+	if paused || oracle_v2.IsPaused() {
+		return 0, 0, false
+	}
+	collObs, loanObs := splitObsPair(packedObs)
+	collUSD8, okC := verifySingleFeed(cur, collFeedID, collObs)
+	if !okC {
+		return 0, 0, false
+	}
+	loanUSD8, okL := verifySingleFeed(cur, loanFeedID, loanObs)
+	if !okL {
+		return 0, 0, false
+	}
+	return collUSD8, loanUSD8, true
+}
+
+func (a *astroOracle) GetPriceReadOnly(collFeedID, loanFeedID string) (uint64, uint64, bool) {
+	cP, cStale := readFeedLatest(collFeedID)
+	lP, lStale := readFeedLatest(loanFeedID)
+	return cP, lP, cStale || lStale
+}
+
+func readFeedLatest(feedID string) (uint64, bool) {
+	pol := getPolicy(feedID)
+	now := time.Now().Unix()
+	if pol.FixedUSD8 > 0 {
+		if pol.DepegGuardFeedID != "" {
+			pd, err := oracle_v2.GetLatestPrice(pol.DepegGuardFeedID)
+			if err != nil || !checkPriceFormat(pd) || (pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) {
+				return 0, true
+			}
+		}
+		return pol.FixedUSD8, false
+	}
+	pd, err := oracle_v2.GetLatestPrice(feedID)
+	if err != nil || !checkPriceFormat(pd) {
+		return 0, true
+	}
+	stale := now > pd.Timestamp && now-pd.Timestamp > pol.SafeModeStaleSec
+	return pd.Price, stale
+}
+
+func (a *astroOracle) AssertBridgeHealthy(reserveID string) {
+	if reserveID == "" {
+		return
+	}
+	ok, _ := por_v2.AssertMintAllowed(reserveID, 0)
+	if !ok {
+		panic(types.ErrBridgeUnhealthy)
+	}
+}
+
+func (a *astroOracle) IsSafeMode(feedID string) bool {
+	if paused || oracle_v2.IsPaused() {
+		return true
+	}
+	pol := getPolicy(feedID)
+	if pol.FixedUSD8 > 0 {
+		if pol.DepegGuardFeedID != "" {
+			pd, err := oracle_v2.GetLatestPrice(pol.DepegGuardFeedID)
+			if err != nil || !checkPriceFormat(pd) || (pol.MinDepegGuard8 > 0 && pd.Price < pol.MinDepegGuard8) {
+				return true
+			}
+		}
+		return false
+	}
+	pd, err := oracle_v2.GetLatestPrice(feedID)
+	if err != nil || !checkPriceFormat(pd) {
+		return true
+	}
+	now := time.Now().Unix()
+	return now > pd.Timestamp && now-pd.Timestamp > pol.SafeModeStaleSec
+}
+
+// ExportOracleAdapterJSON exposes configured policies, safe-mode status, and latest prices for indexers & UI.
+func ExportOracleAdapterJSON() string {
+	var b strings.Builder
+	ora := &astroOracle{}
+	b.WriteString(`{"paused":` + strconv.FormatBool(paused) +
+		`,"oracle_v2_paused":` + strconv.FormatBool(oracle_v2.IsPaused()) +
+		`,"feeds":[`)
+	for i, fid := range feedOrder {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		pol := policies.Get(fid).(*FeedPolicy)
+		latest, _ := readFeedLatest(fid)
+		b.WriteString(`{"feed_id":` + strconv.Quote(pol.FeedID) +
+			`,"max_age_sec":` + strconv.FormatInt(pol.MaxAgeSec, 10) +
+			`,"safe_mode_stale_sec":` + strconv.FormatInt(pol.SafeModeStaleSec, 10) +
+			`,"fixed_usd8":` + strconv.FormatUint(pol.FixedUSD8, 10) +
+			`,"depeg_guard_feed_id":` + strconv.Quote(pol.DepegGuardFeedID) +
+			`,"min_depeg_guard8":` + strconv.FormatUint(pol.MinDepegGuard8, 10) +
+			`,"latest_price_usd8":` + strconv.FormatUint(latest, 10) +
+			`,"is_safe_mode":` + strconv.FormatBool(ora.IsSafeMode(fid)) + `}`)
+	}
+	b.WriteString(`]}`)
+	return b.String()
+}
