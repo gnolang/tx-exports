@@ -1,0 +1,6 @@
+module = "gno.land/r/g16hfsxj5kc9pkg65vmvh4fla59k2eua2s8phdpa/pactsplit"
+gno = "0.9"
+
+[[require]]
+    path = "gno.land/p/g16hfsxj5kc9pkg65vmvh4fla59k2eua2s8phdpa/bpsplit"
+    version = "v0.0.0-latest"
