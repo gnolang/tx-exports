@@ -1,0 +1,131 @@
+package kimchiboard
+
+import (
+	"strings"
+
+	"gno.land/p/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchi/v1"
+)
+
+// Read functions for other realms. They return plain values (never pointers
+// into this realm's state) and only ever expose confirmed rounds, so a
+// consumer cannot act on a round that a single reporter wrote alone.
+
+// Assets returns the tracked symbols, comma separated.
+func Assets() string { return strings.Join(assets, ",") }
+
+// Quorum returns how many reports confirm a round.
+func Quorum() int { return quorum }
+
+// LatestRound returns the id of the newest confirmed round, or 0.
+func LatestRound() int64 { return latestConfirmed }
+
+// RoundTime returns the start of a round in unix seconds.
+func RoundTime(id int64) int64 { return id * RoundSeconds }
+
+func confirmedRound(id int64) (*Round, bool) {
+	v := rounds.Get(roundKey(id))
+	if v == nil {
+		return nil, false
+	}
+	rd := v.(*Round)
+	if !rd.Confirmed {
+		return nil, false
+	}
+	return rd, true
+}
+
+// PremiumAt returns the kimchi premium in ppm (10_000 = 1%) of asset on
+// venue ("upbit" or "bithumb") in a confirmed round. ok is false when the
+// round is unknown, pruned, not confirmed, or the asset or venue is unknown.
+func PremiumAt(asset, venue string, round int64) (ppm int64, ok bool) {
+	i := assetIndex(asset)
+	if i < 0 {
+		return 0, false
+	}
+	rd, found := confirmedRound(round)
+	if !found {
+		return 0, false
+	}
+	switch venue {
+	case VenueUpbit:
+		return rd.UpbitPPM[i], true
+	case VenueBithumb:
+		return rd.BithumbPPM[i], true
+	}
+	return 0, false
+}
+
+// CoinPremiumAt returns the coin's own premium in a confirmed round: the
+// won price against the dollar price converted at the Upbit USDT price
+// instead of the USD/KRW rate. It leaves out the dollar premium, so it shows
+// how much of the kimchi premium belongs to the coin itself.
+func CoinPremiumAt(asset, venue string, round int64) (ppm int64, ok bool) {
+	i := assetIndex(asset)
+	if i < 0 {
+		return 0, false
+	}
+	rd, found := confirmedRound(round)
+	if !found {
+		return 0, false
+	}
+	won := rd.Med[i].Upbit
+	if venue == VenueBithumb {
+		won = rd.Med[i].Bithumb
+	} else if venue != VenueUpbit {
+		return 0, false
+	}
+	// USDT is in KRWScale; KimchiPPM takes the rate in FXScale
+	p, err := kimchi.KimchiPPM(won, rd.Med[i].USD, rd.USDT*(kimchi.FXScale/kimchi.KRWScale))
+	if err != nil {
+		return 0, false
+	}
+	return p, true
+}
+
+// Premium returns the premium of asset on venue in the newest confirmed
+// round, with that round's id and the block time of its last report, so the
+// caller can check freshness (for example with kimchi.Fresh).
+func Premium(asset, venue string) (ppm int64, round int64, updated int64, ok bool) {
+	ppm, ok = PremiumAt(asset, venue, latestConfirmed)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	rd, _ := confirmedRound(latestConfirmed)
+	return ppm, latestConfirmed, rd.Updated, true
+}
+
+// Prices returns the median prices of asset in a confirmed round: Upbit and
+// Bithumb in won (KRWScale), abroad in dollars (USDScale), and the USD/KRW
+// rate (FXScale).
+func Prices(asset string, round int64) (upbit, bithumb, usd, fx int64, ok bool) {
+	i := assetIndex(asset)
+	if i < 0 {
+		return 0, 0, 0, 0, false
+	}
+	rd, found := confirmedRound(round)
+	if !found {
+		return 0, 0, 0, 0, false
+	}
+	m := rd.Med[i]
+	return m.Upbit, m.Bithumb, m.USD, rd.FX, true
+}
+
+// USDTPremium returns how far USDT on Upbit sits above the USD/KRW rate in
+// a confirmed round, in ppm. Part of every coin's kimchi premium is this
+// dollar premium; the rest is the coin's own.
+func USDTPremium(round int64) (ppm int64, ok bool) {
+	rd, found := confirmedRound(round)
+	if !found {
+		return 0, false
+	}
+	return rd.USDTPPM, true
+}
+
+// ReportCount returns how many reports a round has, confirmed or not.
+func ReportCount(round int64) int {
+	v := rounds.Get(roundKey(round))
+	if v == nil {
+		return 0
+	}
+	return len(v.(*Round).Reports)
+}
