@@ -1,0 +1,254 @@
+package rigging
+
+import (
+	"encoding/base64"
+	"strconv"
+	"strings"
+)
+
+// JSON describes the rig as the realm sees it: every thing in the shape with
+// whether the rig still reaches it and what it holds now, every rope with
+// whether it is cut, and the hidden holds. The realm reads these from its own
+// objects; the chain's answer about deleted objects is a separate query.
+func (r *Rig) JSON(token string) string {
+	s := r.Shape()
+	live := r.Live(s)
+	hooks := hookIndex(s)
+	reached := r.Reached(s)
+	// what each reached thing holds now, slot by slot, read from the live
+	// objects: the id of the thing in the slot, or null when it is let go
+	slotsOf := make([]int, len(s.Things))
+	for _, rp := range s.Ropes {
+		if rp.Slot+1 > slotsOf[rp.From] {
+			slotsOf[rp.From] = rp.Slot + 1
+		}
+	}
+	holds := func(i int) string {
+		if !reached[i] {
+			return "[]"
+		}
+		var b strings.Builder
+		b.WriteString("[")
+		for slot := 0; slot < slotsOf[i]; slot++ {
+			if slot > 0 {
+				b.WriteString(",")
+			}
+			var held Thing
+			if hooks[i] >= 0 {
+				held = *r.hookSlot(hooks[i])
+			} else if live[i] != nil {
+				held = live[i][slot]
+			}
+			id := -1
+			if held != nil {
+				for _, rp := range s.Ropes {
+					if rp.From == i && rp.Slot == slot {
+						id = rp.To
+					}
+				}
+			}
+			if id < 0 {
+				b.WriteString("null")
+			} else {
+				b.WriteString(strconv.Itoa(id))
+			}
+		}
+		b.WriteString("]")
+		return b.String()
+	}
+
+	var b strings.Builder
+	b.WriteString(`{"token":` + strconv.Quote(token))
+	b.WriteString(`,"level":` + strconv.Itoa(r.Level))
+	b.WriteString(`,"seed":` + strconv.FormatInt(r.Seed, 10))
+	b.WriteString(`,"name":` + strconv.Quote(s.Name))
+	// the rule the level shows is told only once a rope has been cut
+	cuts := 0
+	for i := range s.Ropes {
+		if r.IsCut(i) {
+			cuts++
+		}
+	}
+	if cuts > 0 {
+		b.WriteString(`,"title":` + strconv.Quote(s.Title))
+		b.WriteString(`,"lesson":` + strconv.Quote(s.Lesson))
+	}
+	b.WriteString(`,"things":[`)
+	for i, d := range s.Things {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"id":` + strconv.Itoa(i))
+		b.WriteString(`,"kind":` + strconv.Quote(d.Kind))
+		b.WriteString(`,"name":` + strconv.Quote(d.Name))
+		b.WriteString(`,"reached":` + strconv.FormatBool(reached[i]))
+		b.WriteString(`,"holds":` + holds(i) + "}")
+	}
+	b.WriteString(`],"ropes":[`)
+	for i, rp := range s.Ropes {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"rope":` + strconv.Itoa(i))
+		b.WriteString(`,"from":` + strconv.Itoa(rp.From))
+		b.WriteString(`,"slot":` + strconv.Itoa(rp.Slot))
+		b.WriteString(`,"to":` + strconv.Itoa(rp.To))
+		b.WriteString(`,"cut":` + strconv.FormatBool(r.IsCut(i)) + "}")
+	}
+	b.WriteString(`],"hidden":[`)
+	for i, h := range s.Hidden {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(`{"where":` + strconv.Quote(h.Where))
+		b.WriteString(`,"key":` + strconv.Quote(h.Key))
+		b.WriteString(`,"thing":` + strconv.Itoa(h.Thing) + "}")
+	}
+	b.WriteString("]}")
+	return b.String()
+}
+
+// LevelJSON describes one level's shape without any live state.
+func LevelJSON(s Shape) string {
+	var b strings.Builder
+	b.WriteString(`{"level":` + strconv.Itoa(s.Level))
+	b.WriteString(`,"name":` + strconv.Quote(s.Name))
+	b.WriteString(`,"blurb":` + strconv.Quote(s.Blurb))
+	b.WriteString(`,"things":` + strconv.Itoa(len(s.Things)))
+	b.WriteString(`,"ropes":` + strconv.Itoa(len(s.Ropes)))
+	b.WriteString(`,"hidden":` + strconv.Itoa(len(s.Hidden)))
+	b.WriteString(`,"ghost":` + strconv.FormatBool(HasGhost(s)) + "}")
+	return b.String()
+}
+
+// Layout places each thing of a shape on a grid by its depth below the hooks.
+// It returns x and y in a 640 wide drawing, and the drawing height.
+func Layout(s Shape) (xs, ys []int, height int) {
+	n := len(s.Things)
+	depth := make([]int, n)
+	for i := range depth {
+		depth[i] = -1
+	}
+	var queue []int
+	for i, d := range s.Things {
+		if d.Kind == KindHook {
+			depth[i] = 0
+			queue = append(queue, i)
+		}
+	}
+	for len(queue) > 0 {
+		t := queue[0]
+		queue = queue[1:]
+		for _, rp := range s.Ropes {
+			if rp.From == t && depth[rp.To] < 0 {
+				depth[rp.To] = depth[t] + 1
+				queue = append(queue, rp.To)
+			}
+		}
+	}
+	maxd := 0
+	for i := range depth {
+		if depth[i] < 0 {
+			depth[i] = 1
+		}
+		if depth[i] > maxd {
+			maxd = depth[i]
+		}
+	}
+	rows := make([][]int, maxd+1)
+	for i := 0; i < n; i++ {
+		rows[depth[i]] = append(rows[depth[i]], i)
+	}
+	xs = make([]int, n)
+	ys = make([]int, n)
+	for d, row := range rows {
+		for k, id := range row {
+			xs[id] = (k + 1) * 640 / (len(row) + 1)
+			ys[id] = 50 + d*90
+		}
+	}
+	return xs, ys, 100 + maxd*90
+}
+
+// Draw draws a shape as an SVG: hooks along the top, things on ropes below.
+// Ropes in `cut` are drawn dashed. A thing not in `reached` is drawn faded.
+func Draw(s Shape, cut uint64, reached []bool) string {
+	xs, ys, h := Layout(s)
+	var b strings.Builder
+	b.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 ` + strconv.Itoa(h) + `" width="640" height="` + strconv.Itoa(h) + `" font-family="Georgia,serif" font-size="11">`)
+	b.WriteString(`<rect width="640" height="` + strconv.Itoa(h) + `" fill="#1b1410"/>`)
+	for i, rp := range s.Ropes {
+		stroke := `stroke="#c9a66b" stroke-width="2"`
+		if cut&(uint64(1)<<uint(i)) != 0 {
+			stroke = `stroke="#a33" stroke-width="2" stroke-dasharray="4 5"`
+		}
+		b.WriteString(`<line x1="` + strconv.Itoa(xs[rp.From]) + `" y1="` + strconv.Itoa(ys[rp.From]) + `" x2="` + strconv.Itoa(xs[rp.To]) + `" y2="` + strconv.Itoa(ys[rp.To]) + `" ` + stroke + `/>`)
+		mx := (xs[rp.From] + xs[rp.To]) / 2
+		my := (ys[rp.From] + ys[rp.To]) / 2
+		b.WriteString(`<text x="` + strconv.Itoa(mx+5) + `" y="` + strconv.Itoa(my) + `" fill="#a89268" stroke="#1b1410" stroke-width="3" paint-order="stroke">` + strconv.Itoa(i) + `</text>`)
+	}
+	for i, d := range s.Things {
+		fill := `fill="#d9a441"`
+		if d.Kind == KindHook {
+			fill = `fill="#7a5b3a"`
+		}
+		if i < len(reached) && !reached[i] {
+			fill = `fill="none" stroke="#6b5a45" stroke-dasharray="3 3"`
+		}
+		b.WriteString(`<circle cx="` + strconv.Itoa(xs[i]) + `" cy="` + strconv.Itoa(ys[i]) + `" r="14" ` + fill + `/>`)
+		b.WriteString(`<text x="` + strconv.Itoa(xs[i]) + `" y="` + strconv.Itoa(ys[i]+30) + `" text-anchor="middle" fill="#e8dcc5" stroke="#1b1410" stroke-width="4" paint-order="stroke">` + d.Name + `</text>`)
+	}
+	b.WriteString(`</svg>`)
+	return b.String()
+}
+
+// DataURI wraps an SVG so a markdown image can show it.
+func DataURI(svg string) string {
+	return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg))
+}
+
+// Describe lists the things of a shape as markdown, with what each one holds
+// and whether the rig still reaches it.
+func Describe(s Shape, cut uint64, reached []bool) string {
+	var b strings.Builder
+	for i, d := range s.Things {
+		b.WriteString("- " + d.Name + " (" + d.Kind + ")")
+		var holds []string
+		for _, rp := range s.Ropes {
+			if rp.From == i {
+				n := indexOfRope(s, rp)
+				entry := s.Things[rp.To].Name + " on rope " + strconv.Itoa(n)
+				if cut&(uint64(1)<<uint(n)) != 0 {
+					entry += " (cut)"
+				}
+				holds = append(holds, entry)
+			}
+		}
+		if len(holds) > 0 {
+			b.WriteString(" holds " + strings.Join(holds, ", "))
+		}
+		for _, h := range s.Hidden {
+			if h.Thing == i {
+				b.WriteString("; also kept in the " + h.Where)
+			}
+		}
+		if i < len(reached) {
+			if reached[i] {
+				b.WriteString(". Reached.")
+			} else {
+				b.WriteString(". Not reached.")
+			}
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func indexOfRope(s Shape, rp Rope) int {
+	for i, q := range s.Ropes {
+		if q == rp {
+			return i
+		}
+	}
+	return -1
+}
