@@ -1,0 +1,14 @@
+package htmltest
+
+func Render(path string) string {
+	return `# HTML test
+
+![OddFaber](data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4MDAiIGhlaWdodD0iMTUwIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIwIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiMwYjEwMjAiLz48c3RvcCBvZmZzZXQ9IjAuNSIgc3RvcC1jb2xvcj0iIzViMjFiNiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzBlYTVlOSIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHdpZHRoPSI4MDAiIGhlaWdodD0iMTUwIiByeD0iMTYiIGZpbGw9InVybCgjZykiLz48dGV4dCB4PSIzNiIgeT0iODIiIGZvbnQtZmFtaWx5PSJzeXN0ZW0tdWksc2Fucy1zZXJpZiIgZm9udC1zaXplPSI0NiIgZm9udC13ZWlnaHQ9IjcwMCIgZmlsbD0iI2ZmZmZmZiI+T2RkRmFiZXI8L3RleHQ+PHRleHQgeD0iMzYiIHk9IjExOCIgZm9udC1mYW1pbHk9InN5c3RlbS11aSxzYW5zLXNlcmlmIiBmb250LXNpemU9IjIwIiBmaWxsPSIjYzdkMmZlIj5UaGUgY3Jvd2QgZm9yZ2VzIHRoZSBvZGRzPC90ZXh0Pjwvc3ZnPg==)
+
+<div style="background:#5b21b6;color:#fff;padding:12px">RAW-STYLE-MARKER</div>
+
+<table bgcolor="#5b21b6"><tr><td><font color="#ffffff">BGCOLOR-MARKER</font></td></tr></table>
+
+<div class="card">CLASS-MARKER</div>
+`
+}
