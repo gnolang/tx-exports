@@ -1,0 +1,5 @@
+# costcard measures its own registry: one card of 2 rows, published 10 times by the same key
+[[call]]
+func = "Publish"
+args = ["gno.land/r/demo/counter", "master 9b8e170", "Increment()|20|1677934|1345033|2|0|0"]
+repeat = 10
