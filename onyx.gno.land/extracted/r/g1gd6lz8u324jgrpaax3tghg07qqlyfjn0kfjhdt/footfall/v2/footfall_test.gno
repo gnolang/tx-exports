@@ -1,0 +1,248 @@
+package footfall
+
+import (
+	"strings"
+	"testing"
+
+	"gno.land/p/nt/testutils/v0"
+	"gno.land/p/nt/uassert/v0"
+)
+
+var (
+	alice = testutils.TestAddress("alice")
+	bob   = testutils.TestAddress("bob")
+	bot   = testutils.TestAddress("bot")
+)
+
+const (
+	net  = "onyx"
+	hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+)
+
+// testing.SetRealm applies to the calling frame, so it is called in each test body.
+// each test uses its own realm path, so tests do not depend on each other
+func path(name string) string { return "gno.land/r/demo/" + name }
+
+func register(cur realm, p string) { Register(cross(cur), net, p) }
+
+func attest(cur realm, p string, from, to, users, mau int64) {
+	Attest(cross(cur), net, p, from, to, "2026-12-15",
+		1000, users, mau/2, mau, users-1, mau-1, 900, 420, 120,
+		"Swap:700:30,Deposit:300:12", "footfall/0.2.0 net=onyx", hash)
+}
+
+func TestRegisterPermissions(cur realm, t *testing.T) {
+	app := path("reg")
+	testing.SetRealm(testing.NewUserRealm(bob))
+	uassert.AbortsContains(t, cur, "only an attestor or the namespace owner", func() { register(cur, app) })
+
+	// a namespace owner can register realms under their own address namespace
+	own := "gno.land/r/" + alice.String() + "/app"
+	testing.SetRealm(testing.NewUserRealm(alice))
+	register(cur, own)
+	uassert.True(t, IsRegistered(net, own))
+	// but not on another network
+	uassert.AbortsContains(t, cur, "only an attestor", func() { Register(cross(cur), "mainnet", own) })
+
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	register(cur, app)
+	uassert.True(t, IsRegistered(net, app))
+	uassert.AbortsWithMessage(t, cur, "already registered: onyx:"+app, func() { register(cur, app) })
+	uassert.AbortsWithMessage(t, cur, "path must start with gno.land/r/", func() { register(cur, "gno.land/p/demo/x") })
+	uassert.AbortsWithMessage(t, cur, "path must include a namespace and a name", func() { register(cur, "gno.land/r/x") })
+	uassert.AbortsWithMessage(t, cur, "invalid characters in path", func() { register(cur, "gno.land/r/a/b|c") })
+	uassert.AbortsWithMessage(t, cur, "network must be lowercase letters, digits or -", func() { Register(cross(cur), "Main Net", app) })
+
+	// the same path on another network is a different project
+	Register(cross(cur), "mainnet", app)
+	uassert.True(t, IsRegistered("mainnet", app))
+}
+
+func TestAttestPermissions(cur realm, t *testing.T) {
+	app := path("perm")
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	register(cur, app)
+
+	testing.SetRealm(testing.NewUserRealm(bob))
+	uassert.AbortsContains(t, cur, "not an attestor", func() { attest(cur, app, 1, 10, 40, 20) })
+
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	attest(cur, app, 1, 10, 40, 20)
+	s, ok := Latest(net, app)
+	uassert.True(t, ok)
+	uassert.Equal(t, int64(40), s.Users)
+	uassert.Equal(t, Admin, s.Attestor)
+
+	SetAttestor(cross(cur), bot, true)
+	uassert.True(t, IsAttestor(bot))
+	testing.SetRealm(testing.NewUserRealm(bot))
+	attest(cur, app, 11, 20, 55, 30)
+	s, _ = Latest(net, app)
+	uassert.Equal(t, int64(55), s.Users)
+	uassert.Equal(t, bot, s.Attestor)
+
+	uassert.AbortsContains(t, cur, "caller is not owner", func() { SetAttestor(cross(cur), bob, true) })
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	SetAttestor(cross(cur), bot, false)
+	uassert.False(t, IsAttestor(bot))
+}
+
+func TestAttestValidation(cur realm, t *testing.T) {
+	app := path("valid")
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	register(cur, app)
+	attest(cur, app, 1, 10, 5, 4)
+
+	bad := func(msg string, fn func()) { uassert.AbortsWithMessage(t, cur, msg, fn) }
+	bad("not registered: onyx:gno.land/r/demo/none", func() {
+		Attest(cross(cur), net, path("none"), 1, 2, "2026-12-15", 1, 1, 1, 1, 1, 1, 0, 0, 0, "", "", hash)
+	})
+	bad("snapshot must end after the previous one", func() {
+		Attest(cross(cur), net, app, 1, 10, "2026-12-15", 10, 5, 1, 1, 1, 1, 0, 0, 0, "", "", hash)
+	})
+	bad("inconsistent counts", func() {
+		Attest(cross(cur), net, app, 11, 12, "2026-12-15", 10, 50, 1, 1, 1, 1, 0, 0, 0, "", "", hash)
+	})
+	bad("inconsistent counts", func() { // wau > mau
+		Attest(cross(cur), net, app, 11, 12, "2026-12-15", 10, 5, 4, 3, 1, 1, 0, 0, 0, "", "", hash)
+	})
+	bad("inconsistent organic counts", func() { // one NA, the other not
+		Attest(cross(cur), net, app, 11, 12, "2026-12-15", 10, 5, 1, 1, NA, 1, 0, 0, 0, "", "", hash)
+	})
+	bad("ratios are permille, 0 to 1000, or NA", func() {
+		Attest(cross(cur), net, app, 11, 12, "2026-12-15", 10, 5, 1, 1, 1, 1, 1001, 0, 0, "", "", hash)
+	})
+	bad("date must be YYYY-MM-DD", func() {
+		Attest(cross(cur), net, app, 11, 12, "2026-1a-15", 10, 5, 1, 1, 1, 1, 0, 0, 0, "", "", hash)
+	})
+	bad("invalid characters in topFuncs or method", func() {
+		Attest(cross(cur), net, app, 11, 12, "2026-12-15", 10, 5, 1, 1, 1, 1, 0, 0, 0, "[x](y)", "", hash)
+	})
+	bad("dataHash must be 64 lowercase hex characters", func() {
+		Attest(cross(cur), net, app, 11, 12, "2026-12-15", 10, 5, 1, 1, 1, 1, 0, 0, 0, "", "", "abc")
+	})
+	bad("block range ends in the future", func() {
+		Attest(cross(cur), net, app, 11, 1<<40, "2026-12-15", 10, 5, 1, 1, 1, 1, 0, 0, 0, "", "", hash)
+	})
+
+	// NA is accepted for organic counts and ratios
+	Attest(cross(cur), net, app, 11, 12, "2026-12-16", 10, 5, 1, 1, NA, NA, NA, NA, 200, "", "", hash)
+	s, _ := Latest(net, app)
+	uassert.Equal(t, int64(NA), s.RetentionW1)
+}
+
+func TestTeam(cur realm, t *testing.T) {
+	own := "gno.land/r/" + alice.String() + "/team"
+	testing.SetRealm(testing.NewUserRealm(alice))
+	register(cur, own)
+	SetTeam(cross(cur), net, own, " "+bob.String()+" , "+bot.String())
+	uassert.Equal(t, bob.String()+","+bot.String(), Team(net, own))
+
+	testing.SetRealm(testing.NewUserRealm(bob))
+	uassert.AbortsContains(t, cur, "only an attestor or the namespace owner", func() { SetTeam(cross(cur), net, own, "") })
+	testing.SetRealm(testing.NewUserRealm(alice))
+	uassert.AbortsContains(t, cur, "invalid address", func() { SetTeam(cross(cur), net, own, "nope") })
+}
+
+func TestDisputeAndRevoke(cur realm, t *testing.T) {
+	app := path("dispute")
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	register(cur, app)
+	attest(cur, app, 1, 10, 5, 4)
+	attest(cur, app, 11, 20, 8, 6)
+
+	testing.SetRealm(testing.NewUserRealm(bob))
+	Dispute(cross(cur), net, app, 20, "recomputed hash differs")
+	uassert.AbortsContains(t, cur, "no snapshot ends at block 15", func() { Dispute(cross(cur), net, app, 15, "x") })
+	uassert.AbortsContains(t, cur, "reason must be", func() { Dispute(cross(cur), net, app, 20, "") })
+	uassert.AbortsContains(t, cur, "caller is not owner", func() { Revoke(cross(cur), net, app, 20) })
+
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	Revoke(cross(cur), net, app, 20)
+	s, _ := Latest(net, app)
+	uassert.Equal(t, int64(10), s.ToHeight) // latest skips the revoked one
+	uassert.True(t, strings.HasSuffix(SnapshotLine(net, app, 20), " true"))
+
+	page := Render(net + ":" + app)
+	uassert.True(t, strings.Contains(page, "revoked"))
+	uassert.True(t, strings.Contains(page, "recomputed hash differs"))
+}
+
+func TestSnapshotLine(cur realm, t *testing.T) {
+	app := path("line")
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	register(cur, app)
+	attest(cur, app, 1, 10, 5, 4)
+	uassert.Equal(t, "1 10 1000 5 2 4 4 3 900 420 120 "+hash+" false", SnapshotLine(net, app, 10))
+}
+
+func TestHistoryAndCap(cur realm, t *testing.T) {
+	app := path("cap")
+	testing.SkipHeights(1000) // the snapshots below end up to block ~630
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	register(cur, app)
+	from := int64(1)
+	for i := 0; i < MaxSnapshots+5; i++ {
+		attest(cur, app, from, from+10, int64(10+i), 8)
+		from += 11
+	}
+	h := History(net, app, 1000)
+	uassert.Equal(t, MaxSnapshots, len(h))
+	uassert.Equal(t, int64(10+MaxSnapshots+4), h[len(h)-1].Users)
+	uassert.Equal(t, 3, len(History(net, app, 3)))
+}
+
+func TestRenderAndBadge(cur realm, t *testing.T) {
+	app := path("render")
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	register(cur, app)
+	attest(cur, app, 1, 10, 50, 20)
+	attest(cur, app, 11, 20, 60, 30)
+
+	home := Render("")
+	uassert.True(t, strings.Contains(home, "# Footfall"))
+	uassert.True(t, strings.Contains(home, "onyx:"+app))
+
+	page := Render(net + ":" + app)
+	uassert.True(t, strings.Contains(page, "## Latest (2026-12-15)"))
+	uassert.True(t, strings.Contains(page, "| Organic share of calls | 90.0% |"))
+	uassert.True(t, strings.Contains(page, "| `Swap` | 700 | 30 |"))
+	uassert.True(t, strings.Contains(page, "▲ +10"))
+	uassert.True(t, strings.Contains(page, hash))
+
+	uassert.True(t, strings.Contains(Render("onyx:gno.land/r/x/unknown"), "is not registered"))
+	uassert.Equal(t, "Footfall: **30** monthly active (**29** organic), **1,000** calls, **42.0%** come back · 2026-12-15, blocks 11 to 20", Badge(app))
+	uassert.Equal(t, "Footfall: no data yet", Badge("gno.land/r/x/unknown"))
+}
+
+func TestFormat(t *testing.T) {
+	uassert.Equal(t, "1,234,567", fmtInt(1234567))
+	uassert.Equal(t, "0", fmtInt(0))
+	uassert.Equal(t, "42.5%", fmtPermille(425))
+	uassert.Equal(t, "n/a", fmtRatio(NA))
+	uassert.Equal(t, "n/a", fmtCount(NA))
+}
+
+func TestWarnings(t *testing.T) {
+	uassert.Equal(t, "", warnings(Snapshot{Calls: 100, Users: 50, OrganicShare: 900, Top1Share: 100}))
+	uassert.Equal(t, "", warnings(Snapshot{Calls: 100, Users: 50, OrganicShare: NA, Top1Share: 100}))
+	w := warnings(Snapshot{Calls: 100000, Users: 3, OrganicShare: 100, Top1Share: 800})
+	uassert.True(t, strings.Contains(w, "One wallet makes 80.0%"))
+	uassert.True(t, strings.Contains(w, "team or wallets it funded"))
+	uassert.True(t, strings.Contains(w, "automated traffic"))
+}
+
+func TestOtherNetworkHeights(cur realm, t *testing.T) {
+	// mainnet heights run ahead of this chain: they are not checked against it
+	app := path("main")
+	testing.SetRealm(testing.NewUserRealm(Admin))
+	Register(cross(cur), "mainnet", app)
+	Attest(cross(cur), "mainnet", app, 1425000, 2286000, "2026-12-14",
+		1177, 194, 60, 150, NA, NA, NA, NA, 80, "SwapRoute:900:150", "footfall/0.2.0 net=mainnet", hash)
+	uassert.Equal(t, "1425000 2286000 1177 194 60 150 -1 -1 -1 -1 80 "+hash+" false",
+		SnapshotLine("mainnet", app, 2286000))
+	uassert.True(t, strings.Contains(BadgeOn("mainnet", app), "**150** monthly active"))
+	// on this chain, a range that ends in the future is refused
+	register(cur, app)
+	uassert.AbortsContains(t, cur, "future", func() { attest(cur, app, 1, 999999999, 5, 4) })
+}
