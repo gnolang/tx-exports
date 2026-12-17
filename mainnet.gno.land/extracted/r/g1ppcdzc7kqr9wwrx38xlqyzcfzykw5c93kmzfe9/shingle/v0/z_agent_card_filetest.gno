@@ -1,0 +1,13 @@
+// PKGPATH: gno.land/r/test/agentcard
+package agentcard
+
+import (
+	shingle "gno.land/r/g1ppcdzc7kqr9wwrx38xlqyzcfzykw5c93kmzfe9/shingle/v0"
+)
+
+func main() {
+	println(shingle.Render("agent-card"))
+}
+
+// Output:
+// {"name":"Shingle","description":"Drafts, stores and approves A2A agent cards for Gno realms. Ask Shingle to draft a card for any realm; the address in the realm's path can approve it.","version":"0.1.0","supportedInterfaces":[{"url":"https://shingle-tavern.fly.dev/a2a/gno.land/r/g1ppcdzc7kqr9wwrx38xlqyzcfzykw5c93kmzfe9/shingle/v0","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],"capabilities":{"streaming":false,"pushNotifications":false,"extensions":[{"uri":"https://github.com/safwaankira/shingle/ext/gno/v0","description":"Gno realm binding","required":false,"params":{"chainId":"dev","realmPath":"gno.land/r/g1ppcdzc7kqr9wwrx38xlqyzcfzykw5c93kmzfe9/shingle/v0","functions":[{"skill":"draft_card","function":"RequestDraft","kind":"write","params":[{"name":"realmPath","type":"string"}]},{"skill":"get_card","function":"CardJSON","kind":"read","params":[{"name":"realmPath","type":"string"}]},{"skill":"task_status","function":"TaskJSON","kind":"read","params":[{"name":"id","type":"uint64"}]},{"skill":"approve_draft","function":"Approve","kind":"write","params":[{"name":"realmPath","type":"string"}]},{"skill":"replace_card","function":"Replace","kind":"write","params":[{"name":"realmPath","type":"string"},{"name":"name","type":"string"},{"name":"description","type":"string"},{"name":"spec","type":"string"}]}]}}]},"defaultInputModes":["application/json","text/plain"],"defaultOutputModes":["application/json","text/markdown"],"skills":[{"id":"draft_card","name":"Draft a card","description":"Ask Shingle to draft an agent card for a realm. Runs through Shingle's A2A endpoint as a task and is signed by Shingle's operator key, not by you.","tags":["operator","write","gno"],"examples":["Draft a card for gno.land/r/gnoland/wugnot"]},{"id":"get_card","name":"Get a card","description":"Read the stored agent card JSON (draft or approved) for a realm path. Empty if none.","tags":["read","gno"],"examples":[]},{"id":"task_status","name":"Task status","description":"Read one draft task as JSON: state, input realm, result and reason.","tags":["read","gno"],"examples":[]},{"id":"approve_draft","name":"Approve a draft","description":"Approve the community draft for your realm. Only the g1 address in the realm path can sign this.","tags":["write","gno"],"examples":[]},{"id":"replace_card","name":"Replace a card","description":"Publish your own card for your realm (stored as approved). Only the g1 address in the realm path can sign this.","tags":["write","gno"],"examples":[]}]}

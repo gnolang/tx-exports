@@ -1,0 +1,9 @@
+# Local module path. scripts/deploy.sh rewrites it to the deployer namespace
+# (gno.land/r/<deployer>/budgetboard) at deploy time (ROADMAP 2.5).
+# A literal <DEPLOYER_ADDR> placeholder is rejected by gno fmt and gno test.
+module = "gno.land/r/g12z38247rp6acgmyfzd20lqxn0ja8w0ggzztxa2/budgetboard"
+gno = "0.9"
+
+[dependencies]
+# costreport deploys first and the import resolves from its deployed path;
+# no require line was needed on the local chain (2026-12-04).

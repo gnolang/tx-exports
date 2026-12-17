@@ -1,0 +1,5 @@
+# Local module path. scripts/deploy.sh rewrites it to the deployer namespace
+# (gno.land/p/<deployer>/costreport) at deploy time (ROADMAP 2.5).
+# A literal <DEPLOYER_ADDR> placeholder is rejected by gno fmt and gno test.
+module = "gno.land/p/g12z38247rp6acgmyfzd20lqxn0ja8w0ggzztxa2/costreport"
+gno = "0.9"
