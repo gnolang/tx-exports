@@ -1,0 +1,441 @@
+package hearthstead
+
+import (
+	"chain"
+	"strconv"
+	"time"
+)
+
+// Farming happens on each villager's own land (see land.gno). You buy plots
+// of soil with gold, lay them where you like on your land, plant seeds on
+// them and harvest the crops into the chest at your camp. From there you sell
+// produce for gold or cook it into food. Friends can walk over and water
+// your crops.
+
+const (
+	CropTurnip = iota
+	CropWheat
+	CropPumpkin
+	CropSunberry
+	numCrops
+)
+
+type CropSpec struct {
+	ID        int
+	Name      string
+	Emoji     string
+	SeedRes   int
+	SeedCost  int64
+	GrowTime  time.Duration
+	Units     int64 // produce from one plot before bonuses
+	FoodValue int64 // food per unit when cooked
+	GoldValue int64 // gold per unit when sold
+	Rep       int64
+}
+
+var crops = [numCrops]CropSpec{
+	{ID: CropTurnip, Name: "turnip", Emoji: "🥕", SeedRes: Food, SeedCost: 3, GrowTime: 10 * time.Minute, Units: 4, FoodValue: 3, GoldValue: 1, Rep: 2},
+	{ID: CropWheat, Name: "wheat", Emoji: "🌾", SeedRes: Food, SeedCost: 5, GrowTime: 1 * time.Hour, Units: 6, FoodValue: 4, GoldValue: 1, Rep: 4},
+	{ID: CropPumpkin, Name: "pumpkin", Emoji: "🎃", SeedRes: Food, SeedCost: 8, GrowTime: 3 * time.Hour, Units: 3, FoodValue: 16, GoldValue: 4, Rep: 8},
+	{ID: CropSunberry, Name: "sunberry", Emoji: "🍒", SeedRes: Gold, SeedCost: 5, GrowTime: 6 * time.Hour, Units: 3, FoodValue: 7, GoldValue: 5, Rep: 15},
+}
+
+func cropByName(s string) (CropSpec, bool) {
+	for _, c := range crops {
+		if equalFold(c.Name, s) {
+			return c, true
+		}
+	}
+	return CropSpec{}, false
+}
+
+const (
+	IsleW             = 14
+	IsleH             = 10
+	BasePlots         = 8 // plot slots before ExpandFarm
+	MaxNeighborWaters = 4 // rewarded waterings of other people's crops per UTC day
+	NeighborWaterGold = int64(2)
+	NeighborWaterRep  = int64(8)
+	MaxDepotLevel     = 4
+)
+
+// plotCosts is the gold price of your 1st, 2nd, ... plot.
+var plotCosts = [BasePlots + 2*MaxExtraPlots]int64{3, 8, 15, 25, 40, 60, 85, 115, 150, 190, 240, 300}
+
+// Depot capacity (total produce units) and upgrade cost, by level.
+var depotCap = [MaxDepotLevel + 1]int64{0, 60, 150, 400, 1000}
+var depotUpgrade = [MaxDepotLevel + 1]Bundle{Bundle{}, Bundle{}, Bundle{Wood: 40, Stone: 20}, Bundle{Wood: 120, Stone: 80, Gold: 10}, Bundle{Wood: 300, Stone: 200, Gold: 40}}
+
+type Plot struct {
+	X, Y       int
+	Crop       int // -1 when the soil is empty
+	Planted    time.Time
+	ReadyAt    time.Time
+	Watered    bool
+	WaterBy    address
+	Fertilized bool
+}
+
+type Island struct {
+	Owner      address
+	Plots      []*Plot
+	DepotLevel int
+	Produce    [numCrops]int64
+	Blocks     []Block
+}
+
+var islands = map[address]*Island{}
+
+// islandOf returns a villager's island, creating it on first use.
+func islandOf(a address) *Island {
+	if is, ok := islands[a]; ok {
+		return is
+	}
+	is := &Island{Owner: a, DepotLevel: 1}
+	islands[a] = is
+	return is
+}
+
+// peekIsland returns a villager's island without creating it (for queries).
+func peekIsland(a address) *Island {
+	if is, ok := islands[a]; ok {
+		return is
+	}
+	return &Island{Owner: a, DepotLevel: 1}
+}
+
+func (is *Island) plotAt(x, y int) *Plot {
+	for _, p := range is.Plots {
+		if p.X == x && p.Y == y {
+			return p
+		}
+	}
+	return nil
+}
+
+func (is *Island) stored() int64 {
+	var n int64
+	for _, u := range is.Produce {
+		n += u
+	}
+	return n
+}
+
+func (v *Villager) maxPlots() int { return BasePlots + 2*v.ExtraPlots }
+
+func (v *Villager) onIsland() bool { return false }
+
+// mustBeInValley is kept for the actions that once had to happen off the
+// islands; everyone now lives in the one valley.
+func mustBeInValley(v *Villager) {}
+
+// mustBeHome returns your homestead (plots, produce, depot) and panics
+// unless you stand on your own land.
+func mustBeHome(v *Villager) *Island {
+	p := parcelOf(v.Addr)
+	if p == nil {
+		panic("you have no land yet: ClaimLand first")
+	}
+	if q := parcelAt(v.X, v.Y); q != p {
+		panic("go to your own land first")
+	}
+	return islandOf(v.Addr)
+}
+
+func mustReachOnIsle(v *Villager, x, y int, verb string) {
+	if dist(v.X, v.Y, x, y) > BuildReach {
+		panic("stand within " + strconv.Itoa(BuildReach) + " tiles to " + verb)
+	}
+}
+
+// plotStage returns 0 (sprout), 1 (growing), or 2 (ripe).
+func plotStage(p *Plot, now time.Time) int {
+	if !now.Before(p.ReadyAt) {
+		return 2
+	}
+	total := p.ReadyAt.Sub(p.Planted)
+	if total <= 0 {
+		return 2
+	}
+	if now.Sub(p.Planted)*2 >= total {
+		return 1
+	}
+	return 0
+}
+
+// ---------------------------------------------------------------- plots
+
+// nextPlotPrice is the gold your next plot costs, or 0 at your limit.
+func nextPlotPrice(v *Villager) int64 {
+	n := len(peekIsland(v.Addr).Plots)
+	if n >= v.maxPlots() {
+		return 0
+	}
+	return plotCosts[n]
+}
+
+// BuyPlot buys a plot of soil for gold (paid to the town treasury) and lays it
+// on grass at (x, y) on your island.
+func BuyPlot(cur realm, x, y int) {
+	v := mustVillager(caller())
+	is := mustBeHome(v)
+	mustReachOnIsle(v, x, y, "lay soil")
+	mustOwnTile(v, x, y, "lay soil")
+	if t := terrainAt(x, y); t != TGrass && t != TFlowers {
+		panic("plots go on grass")
+	}
+	if p := parcelOf(v.Addr); x == p.CampX && y == p.CampY {
+		panic("your camp stands there")
+	}
+	if worldSolidAt(x, y) {
+		panic("there is a block there; break it first")
+	}
+	if is.plotAt(x, y) != nil {
+		panic("there is already a plot there")
+	}
+	if planted[key(x, y)] {
+		panic("a tree grows there")
+	}
+	if len(is.Plots) >= v.maxPlots() {
+		panic("you have " + strconv.Itoa(v.maxPlots()) + " plots, your limit; ExpandFarm for more")
+	}
+	cost := plotCosts[len(is.Plots)]
+	if v.Res[Gold] < cost {
+		panic("your next plot costs " + i64(cost) + " gold")
+	}
+	v.Res[Gold] -= cost
+	treasury[Gold] += cost // plot fees fund the town
+	is.Plots = append(is.Plots, &Plot{X: x, Y: y, Crop: -1})
+	chain.Emit("BuyPlot", "villager", v.Addr.String(), "x", strconv.Itoa(x), "y", strconv.Itoa(y), "cost", i64(cost))
+}
+
+// Plant sows "turnip", "wheat", "pumpkin" or "sunberry" on one of your empty plots.
+func Plant(cur realm, crop string, x, y int) {
+	v := mustVillager(caller())
+	now := time.Now()
+	rollDay(now)
+	c, ok := cropByName(crop)
+	if !ok {
+		panic("unknown crop: choose turnip, wheat, pumpkin or sunberry")
+	}
+	is := mustBeHome(v)
+	mustReachOnIsle(v, x, y, "plant")
+	p := is.plotAt(x, y)
+	if p == nil {
+		panic("buy a plot there first")
+	}
+	if p.Crop >= 0 {
+		panic("something is already growing there")
+	}
+	if v.Res[c.SeedRes] < c.SeedCost {
+		panic("planting " + c.Name + " costs " + i64(c.SeedCost) + " " + resNames[c.SeedRes])
+	}
+	v.Res[c.SeedRes] -= c.SeedCost
+	grow := c.GrowTime
+	if seasonAt(now) == Winter {
+		grow = grow * 3 / 2
+	}
+	watered := weatherFor(now) == Rain
+	if watered {
+		grow = grow * 60 / 100
+	}
+	p.Crop, p.Planted, p.ReadyAt = c.ID, now, now.Add(grow)
+	taskTick(v, TaskPlant, 1, now)
+	p.Watered, p.WaterBy, p.Fertilized = watered, "", false
+	chain.Emit("Plant", "villager", v.Addr.String(), "crop", c.Name, "x", strconv.Itoa(x), "y", strconv.Itoa(y))
+}
+
+// Water a growing crop on the island you are on: it grows 40% faster and
+// yields one more. Watering someone else's crop earns gold and reputation.
+func Water(cur realm, x, y int) {
+	v := mustVillager(caller())
+	now := time.Now()
+	rollDay(now)
+	land := parcelAt(x, y)
+	if land == nil {
+		panic("nothing is growing there")
+	}
+	mustReachOnIsle(v, x, y, "water")
+	p := islandOf(land.Owner).plotAt(x, y)
+	if p == nil || p.Crop < 0 {
+		panic("nothing is growing there")
+	}
+	if p.Watered {
+		panic("this crop is already watered")
+	}
+	if !now.Before(p.ReadyAt) {
+		panic("this crop is ripe: harvest it")
+	}
+	p.ReadyAt = now.Add(p.ReadyAt.Sub(now) * 60 / 100)
+	p.Watered = true
+	p.WaterBy = v.Addr
+	if land.Owner != v.Addr {
+		taskTick(v, TaskWater, 1, now)
+		today := dayOf(now)
+		if v.WaterDay != today {
+			v.WaterDay = today
+			v.WaterRewarded = 0
+		}
+		if v.WaterRewarded < MaxNeighborWaters {
+			v.WaterRewarded++
+			v.Res[Gold] += NeighborWaterGold
+			addRep(v, NeighborWaterRep)
+		}
+	}
+	chain.Emit("Water", "villager", v.Addr.String(), "owner", land.Owner.String(), "x", strconv.Itoa(x), "y", strconv.Itoa(y))
+}
+
+// harvestUnits is how much a ripe plot gives: the crop's units plus one for
+// each of watering, fertilizer, summer, a festival and a good hoe.
+func harvestUnits(v *Villager, p *Plot, now time.Time) int64 {
+	n := crops[p.Crop].Units
+	if p.Watered {
+		n++
+	}
+	if p.Fertilized {
+		n++
+	}
+	switch seasonAt(now) {
+	case Summer:
+		n++
+	case Winter:
+		n--
+	}
+	if festivalActive(now) {
+		n++
+	}
+	if isHungry(now) {
+		n--
+	}
+	n += int64(v.Tools[ToolHoe] / 2)
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+func harvestPlot(v *Villager, is *Island, p *Plot, now time.Time) int64 {
+	c := crops[p.Crop]
+	n := harvestUnits(v, p, now)
+	if is.stored()+n > depotCap[is.DepotLevel] {
+		panic("your depot is full (" + i64(depotCap[is.DepotLevel]) + "): sell, cook or UpgradeDepot")
+	}
+	is.Produce[c.ID] += n
+	addRep(v, c.Rep)
+	v.Harvests++
+	gainXP(v, SkillEnd, 2)
+	taskTick(v, TaskHarvest, 1, now)
+	p.Crop = -1
+	p.Watered, p.WaterBy, p.Fertilized = false, "", false
+	return n
+}
+
+// Harvest reaps a ripe crop on your land into the chest at your camp.
+func Harvest(cur realm, x, y int) int64 {
+	v := mustVillager(caller())
+	now := time.Now()
+	rollDay(now)
+	is := mustBeHome(v)
+	mustReachOnIsle(v, x, y, "harvest")
+	p := is.plotAt(x, y)
+	if p == nil || p.Crop < 0 {
+		panic("nothing is growing there")
+	}
+	if now.Before(p.ReadyAt) {
+		panic("not ripe yet: ready in " + dur(p.ReadyAt.Sub(now)))
+	}
+	c := crops[p.Crop]
+	n := harvestPlot(v, is, p, now)
+	chain.Emit("Harvest", "villager", v.Addr.String(), "crop", c.Name, "amount", i64(n))
+	return n
+}
+
+// HarvestAll reaps every ripe crop on your land in one transaction.
+func HarvestAll(cur realm) int {
+	v := mustVillager(caller())
+	now := time.Now()
+	rollDay(now)
+	is := mustBeHome(v)
+	count := 0
+	for _, p := range is.Plots {
+		if p.Crop >= 0 && !now.Before(p.ReadyAt) {
+			harvestPlot(v, is, p, now)
+			count++
+		}
+	}
+	if count == 0 {
+		panic("none of your crops are ripe yet")
+	}
+	chain.Emit("HarvestAll", "villager", v.Addr.String(), "count", strconv.Itoa(count))
+	return count
+}
+
+// ---------------------------------------------------------------- depot
+
+func takeProduce(v *Villager, crop string, qty int64) (*Island, CropSpec) {
+	c, ok := cropByName(crop)
+	if !ok {
+		panic("unknown crop: choose turnip, wheat, pumpkin or sunberry")
+	}
+	is := mustBeHome(v)
+	if qty <= 0 {
+		panic("amount must be positive")
+	}
+	if is.Produce[c.ID] < qty {
+		panic("your depot has only " + i64(is.Produce[c.ID]) + " " + c.Name)
+	}
+	is.Produce[c.ID] -= qty
+	return is, c
+}
+
+// Sell turns produce from your depot into gold.
+func Sell(cur realm, crop string, qty int64) int64 {
+	v := mustVillager(caller())
+	_, c := takeProduce(v, crop, qty)
+	gold := qty * c.GoldValue
+	v.Res[Gold] += gold
+	taskTick(v, TaskSell, qty, time.Now())
+	chain.Emit("Sell", "villager", v.Addr.String(), "crop", c.Name, "qty", i64(qty), "gold", i64(gold))
+	return gold
+}
+
+// Cook turns produce from your depot into food.
+func Cook(cur realm, crop string, qty int64) int64 {
+	v := mustVillager(caller())
+	_, c := takeProduce(v, crop, qty)
+	food := qty * c.FoodValue
+	v.Res[Food] += food
+	chain.Emit("Cook", "villager", v.Addr.String(), "crop", c.Name, "qty", i64(qty), "food", i64(food))
+	return food
+}
+
+// UpgradeDepot spends wood, stone and gold to store more produce.
+func UpgradeDepot(cur realm) {
+	v := mustVillager(caller())
+	is := mustBeHome(v)
+	if is.DepotLevel >= MaxDepotLevel {
+		panic("your depot is as big as it gets")
+	}
+	cost := depotUpgrade[is.DepotLevel+1]
+	if !v.Res.Covers(cost) {
+		panic("a bigger depot costs " + cost.String())
+	}
+	for r := 0; r < numRes; r++ {
+		v.Res[r] -= cost[r]
+	}
+	is.DepotLevel++
+	chain.Emit("UpgradeDepot", "villager", v.Addr.String(), "level", strconv.Itoa(is.DepotLevel))
+}
+
+// growingCrops counts crops growing on every island.
+func growingCrops() int {
+	n := 0
+	for _, is := range islands {
+		for _, p := range is.Plots {
+			if p.Crop >= 0 {
+				n++
+			}
+		}
+	}
+	return n
+}
