@@ -1,0 +1,37 @@
+package echo
+
+import (
+	"gno.land/p/g1gch4p3elkr3e64mpnl3g5n8vuwn6kxm5gsql9w/xrealm"
+	"gno.land/r/g1gch4p3elkr3e64mpnl3g5n8vuwn6kxm5gsql9w/registry"
+)
+
+const realmPath = xrealm.RealmPath("gno.land/r/g1gch4p3elkr3e64mpnl3g5n8vuwn6kxm5gsql9w/echo")
+
+var count int64
+
+func Manifest() xrealm.Manifest {
+	return xrealm.Manifest{
+		Realm:   realmPath,
+		Version: xrealm.Version{Major: 1, Minor: 0, Patch: 0},
+		Provides: []xrealm.Capability{
+			{Name: "echo.bump", Mode: xrealm.ModeWrite},
+			{Name: "echo.count", Mode: xrealm.ModeRead},
+		},
+	}.Seal()
+}
+
+func Publish(cur realm) xrealm.Outcome {
+	return registry.Register(cross(cur), Manifest())
+}
+
+func Bump(cur realm) xrealm.Outcome {
+	count = count + 1
+	return xrealm.Passed()
+}
+
+func Snapshot(cur realm) xrealm.Snapshot {
+	return xrealm.Snapshot{
+		Version: Manifest().Version,
+		Metrics: []xrealm.Metric{{Key: "echo.count", Value: count}},
+	}
+}
