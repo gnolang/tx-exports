@@ -1,0 +1,4 @@
+# NOTE: replace USER placeholder with your gnokey address before deploying.
+# Mainnet package paths are permanent — verify before addpkg.
+module = "gno.land/r/g1ye3g80l6h3xzhh0jsn3d7als50anehzt83y9yr/agentvault"
+gno = "0.9"
