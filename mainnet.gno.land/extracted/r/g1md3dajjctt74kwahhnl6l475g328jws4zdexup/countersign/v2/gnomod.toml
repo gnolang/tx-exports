@@ -1,0 +1,9 @@
+# Deployed on Onyx testnet (chain onyx-1) under the deployer address.
+# v2 supersedes v1 (2026-12-12): Release is now called by the seller, who
+# submits their document hash and claims payment on a match. v1 had the
+# buyer submit both hashes, so the seller had no agency in the deal.
+# v1 supersedes the first deployment at .../countersign (2026-12-10): that
+# version panicked on a refused release, and a failed transaction cannot
+# record the refusal on chain. v1 returns the refusal instead.
+module = "gno.land/r/g1md3dajjctt74kwahhnl6l475g328jws4zdexup/countersign/v2"
+gno = "0.9"
