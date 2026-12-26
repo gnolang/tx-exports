@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-241469
+242943
 ```
 
 ## addpkgs
@@ -6499,23 +6499,23 @@
 
 ## top realm calls
 ```
-  47915 "gno.land/r/g15ldecwnsnkxr4c7y9zzmetnrqt008ckj8myphj/oracle/v2"
-  20253 "gno.land/r/g194pvmjj3saxcp675ucp2atq0t9ls8djsuuantz/kibitz/v5"
+  48487 "gno.land/r/g15ldecwnsnkxr4c7y9zzmetnrqt008ckj8myphj/oracle/v2"
+  20673 "gno.land/r/g194pvmjj3saxcp675ucp2atq0t9ls8djsuuantz/kibitz/v5"
   19962 "gno.land/r/g1p8v5lkq5mqp7r8h8stcv4fgrwrx3zupvww9m85/lastcall/v10"
-  10766 "gno.land/r/g1wdkzlexhwjvltvzkfmexyrm6jf5syzrrg0ymzy/tapster/v0"
-   9117 "gno.land/r/g14xvxs5ml67ggynte5rpysnq9q5cv976lrxfnlh/waag/oracle/v1"
-   8416 "gno.land/r/g14wv9hyngyrzpxn3ztvnx2jygs50m0240qncm8j/access"
+  10834 "gno.land/r/g1wdkzlexhwjvltvzkfmexyrm6jf5syzrrg0ymzy/tapster/v0"
+   9261 "gno.land/r/g14xvxs5ml67ggynte5rpysnq9q5cv976lrxfnlh/waag/oracle/v1"
+   8440 "gno.land/r/g14wv9hyngyrzpxn3ztvnx2jygs50m0240qncm8j/access"
    8007 "gno.land/r/g1faxqz4h5ydulcswfjpykka8umdemmcgj006slm/cribb"
    6862 "gno.land/r/g1x65zaklt0cw4peqak855d2hrhql9n4lf9zy3vk/taverndice3"
    4462 "gno.land/r/g19hrk47hvfctv67ra7k0sruaxgdv3qyk0zlze0h/village/tavern/v6"
-   4268 "gno.land/r/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchiboard/v13"
-   3604 "gno.land/r/gnoswap/order/dca"
-   3461 "gno.land/r/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchiboard/v2"
-   3165 "gno.land/r/g1gh6m2p48nrtdkp2l2yu295047vwek4cvxxcpnj/hexhold/world/v5"
-   3032 "gno.land/r/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchiboard/v11"
+   4326 "gno.land/r/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchiboard/v13"
+   3620 "gno.land/r/gnoswap/order/dca"
+   3495 "gno.land/r/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchiboard/v2"
+   3198 "gno.land/r/g1gh6m2p48nrtdkp2l2yu295047vwek4cvxxcpnj/hexhold/world/v5"
+   3066 "gno.land/r/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchiboard/v11"
    2767 "gno.land/r/g1cme0uz73ppf59x8ndfzys94z4aqg5fv20j7lc7/feed"
-   2731 "gno.land/r/g1wfpq2adp2wyrylesqrqyxjnav5jjzcphf9clma/btcrelay/v2"
-   2188 "gno.land/r/g1wfpq2adp2wyrylesqrqyxjnav5jjzcphf9clma/testnet4/btcrelay/v2"
+   2753 "gno.land/r/g1wfpq2adp2wyrylesqrqyxjnav5jjzcphf9clma/btcrelay/v2"
+   2206 "gno.land/r/g1wfpq2adp2wyrylesqrqyxjnav5jjzcphf9clma/testnet4/btcrelay/v2"
    2059 "gno.land/r/g194pvmjj3saxcp675ucp2atq0t9ls8djsuuantz/kibitz"
    1675 "gno.land/r/g1magld5ptgzaktqcexxq0pgq5lmdf0kz6re8hlv/advent/v3"
    1635 "gno.land/r/g1rjw4nel8mu4x90nxe5prl78x04q64vs2ukfmmf/hearth/perp"
@@ -6524,14 +6524,14 @@
     960 "gno.land/r/g177z3rnj4p6kch7vlc4ea6z2ny2qj8yu5e04uzg/ariadne"
     951 "gno.land/r/g16v9vvxxrazds3h2sv54j4fpc6z5jjxzvd8ysdl/tengen/v3"
     911 "gno.land/r/g1t8yrksdm32y64qltyfsccj4xxw53dm7elmvwdh/imara/demo3"
-    866 "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/lamplighter/registry/v2"
-    842 "gno.land/r/g1wfpq2adp2wyrylesqrqyxjnav5jjzcphf9clma/bchrelay"
+    874 "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/lamplighter/registry/v2"
+    857 "gno.land/r/g1wfpq2adp2wyrylesqrqyxjnav5jjzcphf9clma/bchrelay"
     821 "gno.land/r/g1h4uze80ughjth8g3pv9dqmempg9j29zzktvql4/brinewar/v8"
     791 "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn"
     771 "gno.land/r/nym-alexiscolin000/gnogolf/golf/v2"
     762 "gno.land/r/nym-sixseven067/markets"
     708 "gno.land/r/g194pvmjj3saxcp675ucp2atq0t9ls8djsuuantz/kibitz/v2"
-    648 "gno.land/r/g1a9m8nsyyzxzgarp3nafykn0msvz8rak5rejcax/hearth_vault2"
+    658 "gno.land/r/g1a9m8nsyyzxzgarp3nafykn0msvz8rak5rejcax/hearth_vault2"
     606 "gno.land/r/g14xvxs5ml67ggynte5rpysnq9q5cv976lrxfnlh/waag/oracle/v0"
     595 "gno.land/r/nym-alexiscolin000/gnoradio/catalog/v1"
     583 "gno.land/r/nym-sixseven067/markets/v2"
@@ -6753,6 +6753,7 @@
      48 "gno.land/r/g1ut6uspuh73e02yauxpmyt8g3wwddaq8utagvm3/loans/v3"
      48 "gno.land/r/g1yfw3upppgepahra50lkyrtthc95t0rvpwutmd5/atlas"
      48 "gno.land/r/g1ymjfurwadae8aa50gewt3330d3gdert5c4up38/pnyx"
+     47 "gno.land/r/g18dh79d88dl7cuw3lwsac46fd98rz4dlljruu33/tavern"
      47 "gno.land/r/g1af8ccgx6en7kzrn7xrmlyg66tkc3p6mmewa4wq/stagepay/v3"
      47 "gno.land/r/g1ftppd2jpfx0p8cy08th4u9whwvqcpychhlad28/rooms"
      47 "gno.land/r/g1h4uze80ughjth8g3pv9dqmempg9j29zzktvql4/nauarch/v3"
@@ -6761,7 +6762,6 @@
      46 "gno.land/r/g19j4y5lzwkcuguf8a95pjueuhn7ay58gm0y3wen/realmordnance"
      46 "gno.land/r/g19m3rt0ahcfe9j75jnjyyk5p2uqfkd55n8vqsml/speakeasy/v0"
      46 "gno.land/r/g1thug63es793ckaw63l2704qzp3a92y58kekda0/charterbook14/fund"
-     45 "gno.land/r/g18dh79d88dl7cuw3lwsac46fd98rz4dlljruu33/tavern"
      45 "gno.land/r/g1dmwvymew9ku97tp30xka70w4tnn8cydh2tct9p/questboard/v0"
      45 "gno.land/r/g1y0pgzt825nwc95prvkn4plmmcx6uzh9kj09aj4/pqid"
      45 "gno.land/r/g1z5h6r0fcx4wfd4ueky9d09alg5ljehfhtgl7z2/raris/v2"
