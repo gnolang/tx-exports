@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-457875
+460116
 ```
 
 ## addpkgs
@@ -1952,8 +1952,8 @@
   31600 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18444 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
   15248 "gno.land/r/gnoland/wugnot"
-  10607 "gno.land/r/akkadia/beta/abt"
-   9000 "gno.land/r/gnoswap/gov/staker"
+  10609 "gno.land/r/akkadia/beta/abt"
+   9015 "gno.land/r/gnoswap/gov/staker"
    7552 "gno.land/r/gnoswap/launchpad"
    7527 "gno.land/r/gnoswap/staker"
    6696 "gno.land/r/gnoswap/position"
@@ -1962,7 +1962,7 @@
    5557 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    5433 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5268 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
-   4389 "gno.land/r/gnoswap/order/dca"
+   4413 "gno.land/r/gnoswap/order/dca"
    3273 "gno.land/r/akkadia/beta/lotto"
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    2798 "gno.land/r/g15ldecwnsnkxr4c7y9zzmetnrqt008ckj8myphj/oracle/v2"
@@ -1984,8 +1984,8 @@
     306 "gno.land/r/nym-trustless001/spectre/router"
     294 "gno.land/r/g194pvmjj3saxcp675ucp2atq0t9ls8djsuuantz/kibitz"
     269 "gno.land/r/g1zjumaghw5cgzhyj46eygvd452p6the6n56dppx/lamplighter/registry/v2"
+    250 "gno.land/r/akkadia/beta/msm"
     247 "gno.land/r/g1ecsuj0q572jr0dhu29q9njtnmw03hyu7tyyvv6/kourt"
-    246 "gno.land/r/akkadia/beta/msm"
     242 "gno.land/r/nym-coblyn000/coblyn/miner/v2"
     215 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/perk2"
     212 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/kourtv3"
