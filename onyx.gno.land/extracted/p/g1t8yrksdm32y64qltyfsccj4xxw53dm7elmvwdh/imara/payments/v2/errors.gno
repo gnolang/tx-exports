@@ -1,0 +1,17 @@
+package payments
+
+const (
+	ErrAmount = "PAYMENTS_ERR_AMOUNT"
+	ErrMemo = "PAYMENTS_ERR_MEMO"
+	ErrPayee = "PAYMENTS_ERR_PAYEE"
+	ErrExpiry = "PAYMENTS_ERR_EXPIRY"
+	ErrExpired = "PAYMENTS_ERR_EXPIRED"
+	ErrRealm = "PAYMENTS_ERR_REALM"
+	ErrNativeSend = "PAYMENTS_ERR_NATIVE_SEND"
+	ErrToken = "PAYMENTS_ERR_TOKEN"
+	ErrSelfPayment = "PAYMENTS_ERR_SELF_PAYMENT"
+	ErrBalance = "PAYMENTS_ERR_BALANCE"
+	ErrAllowance = "PAYMENTS_ERR_ALLOWANCE"
+	ErrOverflow = "PAYMENTS_ERR_OVERFLOW"
+	ErrTransfer = "PAYMENTS_ERR_TRANSFER"
+)
