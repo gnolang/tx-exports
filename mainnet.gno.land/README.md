@@ -2,7 +2,7 @@
 
 ## TXs
 ```
-492780
+492898
 ```
 
 ## addpkgs
@@ -1952,14 +1952,14 @@
   33969 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble5"
   31600 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble6"
   18444 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble4"
-  15265 "gno.land/r/gnoland/wugnot"
-  11038 "gno.land/r/akkadia/beta/abt"
-   9345 "gno.land/r/gnoswap/gov/staker"
-   7680 "gno.land/r/gnoswap/launchpad"
-   7623 "gno.land/r/gnoswap/staker"
-   6759 "gno.land/r/gnoswap/position"
-   6266 "gno.land/r/gnoswap/router"
-   6114 "gno.land/r/gnoswap/gns"
+  15267 "gno.land/r/gnoland/wugnot"
+  11039 "gno.land/r/akkadia/beta/abt"
+   9360 "gno.land/r/gnoswap/gov/staker"
+   7683 "gno.land/r/gnoswap/launchpad"
+   7625 "gno.land/r/gnoswap/staker"
+   6760 "gno.land/r/gnoswap/position"
+   6269 "gno.land/r/gnoswap/router"
+   6117 "gno.land/r/gnoswap/gns"
    5557 "gno.land/r/g138mdf0gqzue3ra2r335upclngn8t8r0n72cn3h/access"
    5433 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubblerumble3"
    5268 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians_store_v1"
@@ -1968,9 +1968,9 @@
    3183 "gno.land/r/g1nmqhha0ua730vejxqhrelldm4pga5j5ptle5ea/guardians"
    2798 "gno.land/r/g15ldecwnsnkxr4c7y9zzmetnrqt008ckj8myphj/oracle/v2"
    2667 "gno.land/r/g14xvxs5ml67ggynte5rpysnq9q5cv976lrxfnlh/waag/oracle/v1"
-   1689 "gno.land/r/g1t8yrksdm32y64qltyfsccj4xxw53dm7elmvwdh/imara/oracle/v1"
+   1710 "gno.land/r/g1t8yrksdm32y64qltyfsccj4xxw53dm7elmvwdh/imara/oracle/v1"
    1578 "gno.land/r/gnoswap/gnft"
-   1358 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
+   1359 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble"
    1259 "gno.land/r/gnoswap/emission"
    1030 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3"
     882 "gno.land/r/nym-astro000/astrooracle/oracle_v3"
@@ -1991,7 +1991,7 @@
     215 "gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/bazaar/perk2"
     212 "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/kourtv3"
     211 "gno.land/r/g17y5g2dh5vht0smrpjjdx4ancu4p7853s9g63qp/imposterinn"
-    188 "gno.land/r/g1hsxx0r86afsrwxkf38kqq5zursfrgjmp35fcvy/sixseven/markets/v2"
+    190 "gno.land/r/g1hsxx0r86afsrwxkf38kqq5zursfrgjmp35fcvy/sixseven/markets/v2"
     185 "gno.land/r/nym-wizards001/drop"
     183 "gno.land/r/sys/namereg/v0"
     177 "gno.land/r/g1prz2qtaxepassstanjpefj6udlwd4tzthealkc/kimchiboard/v13"
@@ -2014,8 +2014,8 @@
      84 "gno.land/r/g1lqmhwlz3hagn5rdqr8wz2umlqtg4n42r8sasn6/wanderhat/v1"
      83 "gno.land/r/g1h4uze80ughjth8g3pv9dqmempg9j29zzktvql4/nauarch/v8"
      82 "gno.land/r/gov/dao"
+     80 "gno.land/r/gnops/valopers"
      80 "gno.land/r/nym-kingofthemine042/campaign/v1"
-     79 "gno.land/r/gnops/valopers"
      65 "gno.land/r/g16v9vvxxrazds3h2sv54j4fpc6z5jjxzvd8ysdl/tengen/v3/dojo/v4"
      65 "gno.land/r/nym-kingofthemine042/shop/v1"
      62 "gno.land/r/g1uet8ku029y7m5u0zrpgt3lfm9rzgunwue9djp4/kestrel/v1/dex"
